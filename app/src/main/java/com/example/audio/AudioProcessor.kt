@@ -2,6 +2,8 @@ package com.example.audio
 
 import kotlin.math.abs
 import kotlin.math.atan
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 class AudioProcessor(sampleRate: Int = 16000) {
 
@@ -17,6 +19,18 @@ class AudioProcessor(sampleRate: Int = 16000) {
     // Soft limiter threshold (normalized float: -1.0 to 1.0)
     private val limitThreshold = 0.75f
 
+    @Volatile
+    var lastNormalizedLevel: Float = 0.0f
+        private set
+
+    @Volatile
+    var lastSignalDb: Float = -60.0f
+        private set
+
+    @Volatile
+    var lastPeakLimited: Boolean = false
+        private set
+
     fun processBuffer(
         input: ShortArray,
         output: ShortArray,
@@ -31,6 +45,9 @@ class AudioProcessor(sampleRate: Int = 16000) {
             SpeechClarity.MILD -> 1.35f
             SpeechClarity.MODERATE -> 1.75f
         }
+
+        var sumSquares = 0.0
+        var peakLimitedThisBuffer = false
 
         for (i in 0 until length) {
             // Normalize 16-bit PCM to [-1.0, 1.0]
@@ -52,6 +69,7 @@ class AudioProcessor(sampleRate: Int = 16000) {
 
             // Soft Limiter (Hyperbolic / ArcTan curve prevents hard digital clipping)
             if (settings.limiterEnabled && abs(sample) > limitThreshold) {
+                peakLimitedThisBuffer = true
                 val sign = if (sample > 0) 1.0f else -1.0f
                 val excess = abs(sample) - limitThreshold
                 val compressed = (2.0f / Math.PI.toFloat()) * atan(excess * 1.5f) * (1.0f - limitThreshold)
@@ -60,14 +78,26 @@ class AudioProcessor(sampleRate: Int = 16000) {
 
             // Safety hard clamp
             sample = sample.coerceIn(-0.98f, 0.98f)
+            sumSquares += (sample * sample).toDouble()
 
             // Convert back to 16-bit PCM
             output[i] = (sample * 32767.0f).toInt().toShort()
+        }
+
+        if (length > 0) {
+            val rms = sqrt(sumSquares / length).toFloat().coerceIn(0f, 1f)
+            val db = if (rms > 0.0005f) (20.0f * log10(rms)).coerceIn(-60f, 0f) else -60f
+            lastSignalDb = db
+            lastNormalizedLevel = ((db + 60f) / 60f).coerceIn(0f, 1f)
+            lastPeakLimited = peakLimitedThisBuffer
         }
     }
 
     fun reset() {
         hpState = 0.0f
         prevInput = 0.0f
+        lastNormalizedLevel = 0.0f
+        lastSignalDb = -60.0f
+        lastPeakLimited = false
     }
 }

@@ -1,7 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,20 +24,26 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SurroundSound
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.domain.ListeningMode
-import com.example.ui.theme.DarkAccentLight
 
 @Composable
 fun ListeningModeSelector(
@@ -44,13 +53,14 @@ fun ListeningModeSelector(
     modifier: Modifier = Modifier
 ) {
     val isAnyPending = pendingMode != null
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(32.dp))
-            .background(Color(0xFF222428))
-            .border(1.dp, Color(0xFF33363D), RoundedCornerShape(32.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(32.dp))
             .padding(4.dp)
             .testTag("listening_mode_selector")
     ) {
@@ -64,9 +74,12 @@ fun ListeningModeSelector(
                 icon = Icons.Default.GraphicEq,
                 isSelected = activeMode == ListeningMode.ANC,
                 isPending = pendingMode == ListeningMode.ANC,
-                modifier = Modifier.weight(1.3f),
+                modifier = Modifier
+                    .weight(1.3f)
+                    .testTag("mode_anc"),
                 onClick = {
                     if (!isAnyPending && activeMode != ListeningMode.ANC) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectMode(ListeningMode.ANC)
                     }
                 }
@@ -77,9 +90,12 @@ fun ListeningModeSelector(
                 icon = Icons.Default.PowerSettingsNew,
                 isSelected = activeMode == ListeningMode.NORMAL,
                 isPending = pendingMode == ListeningMode.NORMAL,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .testTag("mode_off"),
                 onClick = {
                     if (!isAnyPending && activeMode != ListeningMode.NORMAL) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectMode(ListeningMode.NORMAL)
                     }
                 }
@@ -90,9 +106,12 @@ fun ListeningModeSelector(
                 icon = Icons.Default.SurroundSound,
                 isSelected = activeMode == ListeningMode.TRANSPARENCY,
                 isPending = pendingMode == ListeningMode.TRANSPARENCY,
-                modifier = Modifier.weight(1.3f),
+                modifier = Modifier
+                    .weight(1.25f)
+                    .testTag("mode_transparency"),
                 onClick = {
                     if (!isAnyPending && activeMode != ListeningMode.TRANSPARENCY) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectMode(ListeningMode.TRANSPARENCY)
                     }
                 }
@@ -111,30 +130,38 @@ private fun ModeItem(
     onClick: () -> Unit
 ) {
     val bgColor by animateColorAsState(
-        targetValue = if (isSelected) Color(0xFF4B4D58) else Color.Transparent,
-        animationSpec = tween(150),
+        targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "mode_bg"
     )
 
     val textColor by animateColorAsState(
-        targetValue = if (isSelected) Color(0xFFF3F3F0) else Color(0xFF9EA0A6),
-        animationSpec = tween(150),
+        targetValue = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "mode_text"
     )
 
     val iconColor by animateColorAsState(
-        targetValue = if (isSelected) DarkAccentLight else Color(0xFF9EA0A6),
-        animationSpec = tween(150),
+        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "mode_icon"
+    )
+
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.96f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "mode_scale"
     )
 
     Box(
         modifier = modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
+            .scale(scale)
             .clip(RoundedCornerShape(28.dp))
             .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { selected = isSelected }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -145,7 +172,7 @@ private fun ModeItem(
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
-                    color = DarkAccentLight
+                    color = MaterialTheme.colorScheme.primary
                 )
             } else {
                 Icon(
@@ -160,10 +187,11 @@ private fun ModeItem(
 
             Text(
                 text = title,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = textColor,
-                maxLines = 1
+                textAlign = TextAlign.Center,
+                maxLines = 2
             )
         }
     }

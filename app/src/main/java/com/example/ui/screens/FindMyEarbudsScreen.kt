@@ -11,21 +11,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Radar
@@ -33,10 +31,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -47,16 +42,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.audio.ToolMode
-import com.example.ui.theme.DarkAccent
-import com.example.ui.theme.DarkAccentLight
+import com.example.domain.ErrorScope
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseScreenScaffold
+import com.example.ui.components.EclipseSpacing
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -66,7 +66,10 @@ fun FindMyEarbudsScreen(
     modifier: Modifier = Modifier
 ) {
     val soundMode by viewModel.soundToolsEngine.currentMode.collectAsState()
+    val activeError by viewModel.activeError.collectAsState()
     val isChirping = soundMode == ToolMode.FIND_MY_EARBUDS
+    val eclipseColors = LocalEclipseColors.current
+    val haptic = LocalHapticFeedback.current
 
     val infiniteTransition = rememberInfiniteTransition(label = "radar")
     val pulseProgress by infiniteTransition.animateFloat(
@@ -79,247 +82,247 @@ fun FindMyEarbudsScreen(
         label = "radar_ring"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF121314))
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 8.dp)
-            .testTag("find_my_earbuds_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally
+    EclipseScreenScaffold(
+        title = stringResource(R.string.title_find_earbuds),
+        onBack = {
+            viewModel.stopSoundTool()
+            viewModel.navigateTo(AppScreen.HOME)
+        },
+        inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
+        onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },
+        onErrorDismiss = { viewModel.clearError(ErrorScope.AUDIO_TOOLS) },
+        modifier = modifier.testTag("find_my_earbuds_screen")
     ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        EclipseMinimalCard(
+            containerColor = eclipseColors.warningContainer,
+            borderColor = eclipseColors.warningBorder
         ) {
-            IconButton(
-                onClick = {
-                    viewModel.stopSoundTool()
-                    viewModel.navigateTo(AppScreen.HOME)
-                },
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF222428))
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White
-                )
-            }
-
-            Text(
-                text = "Find My Earbuds",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-
-            Spacer(modifier = Modifier.size(42.dp))
-        }
-
-        // Safety Warning Box
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF2E2415)),
-            border = BorderStroke(1.dp, Color(0xFFFBBF24))
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.WarningAmber,
                     contentDescription = null,
-                    tint = Color(0xFFFBBF24),
-                    modifier = Modifier.size(24.dp)
+                    tint = eclipseColors.warningAccent,
+                    modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "Do not trigger the acoustic alarm while earbuds are in your ears. The high-volume sound may cause discomfort.",
-                    fontSize = 11.sp,
-                    color = Color(0xFFFDE68A),
-                    lineHeight = 15.sp
+                    style = MaterialTheme.typography.bodySmall,
+                    color = eclipseColors.onWarningContainer
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        val radarPane: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                val radarAccent = MaterialTheme.colorScheme.primary
+                val radarGrid = MaterialTheme.colorScheme.outline
+                Box(
+                    modifier = Modifier
+                        .size(214.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val maxRadius = size.width / 2f
 
-        // Radar Visualizer Canvas
-        Box(
-            modifier = Modifier
-                .size(220.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF16181D)),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val maxRadius = size.width / 2f
+                        for (step in 1..3) {
+                            val r = maxRadius * (step / 3f)
+                            drawCircle(
+                                color = radarGrid,
+                                radius = r,
+                                center = center,
+                                style = Stroke(width = 1.5f)
+                            )
+                        }
 
-                // Static grid concentric circles
-                for (step in 1..3) {
-                    val r = maxRadius * (step / 3f)
-                    drawCircle(
-                        color = Color(0xFF2A2D36),
-                        radius = r,
-                        center = center,
-                        style = Stroke(width = 1.5f)
-                    )
+                        drawLine(
+                            color = radarGrid,
+                            start = Offset(0f, center.y),
+                            end = Offset(size.width, center.y),
+                            strokeWidth = 1f
+                        )
+                        drawLine(
+                            color = radarGrid,
+                            start = Offset(center.x, 0f),
+                            end = Offset(center.x, size.height),
+                            strokeWidth = 1f
+                        )
+
+                        val activeRadius = maxRadius * pulseProgress
+                        val alpha = (1f - pulseProgress).coerceIn(0f, 1f)
+                        drawCircle(
+                            color = radarAccent.copy(alpha = alpha * 0.7f),
+                            radius = activeRadius,
+                            center = center,
+                            style = Stroke(width = 3f)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Radar,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
 
-                // Crosshairs
-                drawLine(
-                    color = Color(0xFF242730),
-                    start = Offset(0f, center.y),
-                    end = Offset(size.width, center.y),
-                    strokeWidth = 1f
-                )
-                drawLine(
-                    color = Color(0xFF242730),
-                    start = Offset(center.x, 0f),
-                    end = Offset(center.x, size.height),
-                    strokeWidth = 1f
-                )
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Animated pulsing ring
-                val activeRadius = maxRadius * pulseProgress
-                val alpha = (1f - pulseProgress).coerceIn(0f, 1f)
-                drawCircle(
-                    color = DarkAccent.copy(alpha = alpha * 0.7f),
-                    radius = activeRadius,
-                    center = center,
-                    style = Stroke(width = 3f)
+                Text(
+                    text = "PROXIMITY RADAR: NEARBY (~2 METERS)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    letterSpacing = 1.sp
                 )
-            }
-
-            // Radar Center Icon
-            Box(
-                modifier = Modifier
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(DarkAccent.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Radar,
-                    contentDescription = null,
-                    tint = DarkAccentLight,
-                    modifier = Modifier.size(28.dp)
+                Text(
+                    text = "Signal: -62 dBm • Connected via BLE",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        val chirpControlsPane: @Composable () -> Unit = {
+            EclipseMinimalCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Play Acoustic Locator Chirp",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Plays a high-pitch sweeping beacon tone that ramps up in volume to help you find lost earbuds.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
 
-        // Proximity Status Text
-        Text(
-            text = "PROXIMITY RADAR: NEARBY (~2 METERS)",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF82C9A5),
-            letterSpacing = 1.sp
-        )
-        Text(
-            text = "Signal: -62 dBm • Connected via BLE",
-            fontSize = 12.sp,
-            color = Color(0xFF9EA0A6)
-        )
+                    Spacer(modifier = Modifier.height(14.dp))
 
-        Spacer(modifier = Modifier.height(20.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.startLocatorChirp("LEFT")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("chirp_left_button"),
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Left Bud", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
 
-        // Acoustic Locator Chirp Control Buttons
-        Text(
-            text = "Play Acoustic Locator Chirp",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Plays a high-pitch sweeping beacon tone that ramps up in volume to help you find lost earbuds.",
-            fontSize = 11.sp,
-            color = Color(0xFF9CA3AF),
-            textAlign = TextAlign.Center
-        )
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.startLocatorChirp("RIGHT")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("chirp_right_button"),
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Right Bud", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
 
-        Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = { viewModel.startLocatorChirp("LEFT") },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("chirp_left_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E2024)),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, Color(0xFF383C46))
-            ) {
-                Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = DarkAccentLight)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Left Earbud", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
-            }
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            viewModel.startLocatorChirp("BOTH")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("chirp_both_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                    ) {
+                        Icon(Icons.Default.Hearing, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Chirp Both Earbuds", style = MaterialTheme.typography.labelLarge)
+                    }
 
-            Button(
-                onClick = { viewModel.startLocatorChirp("RIGHT") },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("chirp_right_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E2024)),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, Color(0xFF383C46))
-            ) {
-                Icon(Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp), tint = DarkAccentLight)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Right Earbud", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    if (isChirping) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.stopSoundTool()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("stop_chirp_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError
+                            ),
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Stop Locator Sound", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Button(
-            onClick = { viewModel.startLocatorChirp("BOTH") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("chirp_both_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = DarkAccent),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Icon(Icons.Default.Hearing, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Chirp Both Earbuds", fontWeight = FontWeight.Bold, color = Color.White)
-        }
-
-        if (isChirping) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = { viewModel.stopSoundTool() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .testTag("stop_chirp_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Stop Locator Sound", fontWeight = FontWeight.Bold, color = Color.White)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 600.dp
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { radarPane() }
+                    Box(modifier = Modifier.weight(1f)) { chirpControlsPane() }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)) {
+                    radarPane()
+                    chirpControlsPane()
+                }
             }
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
     }
 }

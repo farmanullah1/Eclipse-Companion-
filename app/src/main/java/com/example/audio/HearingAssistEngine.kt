@@ -27,6 +27,15 @@ class HearingAssistEngine(private val context: Context) {
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val _signalLevelDb = MutableStateFlow(-60.0f)
+    val signalLevelDb: StateFlow<Float> = _signalLevelDb.asStateFlow()
+
+    private val _normalizedSignalLevel = MutableStateFlow(0.0f)
+    val normalizedSignalLevel: StateFlow<Float> = _normalizedSignalLevel.asStateFlow()
+
+    private val _peakLimiterEngaged = MutableStateFlow(false)
+    val peakLimiterEngaged: StateFlow<Boolean> = _peakLimiterEngaged.asStateFlow()
+
     private val isRunning = AtomicBoolean(false)
     private var workerThread: Thread? = null
 
@@ -111,11 +120,18 @@ class HearingAssistEngine(private val context: Context) {
                 val inputBuffer = ShortArray(BUFFER_FRAMES)
                 val outputBuffer = ShortArray(BUFFER_FRAMES)
 
+                var frameCounter = 0
                 while (isRunning.get()) {
                     val read = audioRecord?.read(inputBuffer, 0, BUFFER_FRAMES) ?: -1
                     if (read > 0) {
                         processor.processBuffer(inputBuffer, outputBuffer, read, _settings.value)
                         audioTrack?.write(outputBuffer, 0, read)
+                        frameCounter++
+                        if (frameCounter % 3 == 0) {
+                            _signalLevelDb.value = processor.lastSignalDb
+                            _normalizedSignalLevel.value = processor.lastNormalizedLevel
+                            _peakLimiterEngaged.value = processor.lastPeakLimited
+                        }
                     } else if (read < 0) {
                         // Error condition
                         break
@@ -150,6 +166,9 @@ class HearingAssistEngine(private val context: Context) {
 
         releaseResources()
         audioManager?.abandonAudioFocus(null)
+        _signalLevelDb.value = -60.0f
+        _normalizedSignalLevel.value = 0.0f
+        _peakLimiterEngaged.value = false
         _phase.value = HearingAssistPhase.STOPPED
     }
 

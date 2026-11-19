@@ -1,37 +1,30 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -39,17 +32,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.audio.ToolMode
+import com.example.domain.ErrorScope
 import com.example.ui.components.EclipseArtwork
-import com.example.ui.theme.DarkAccent
-import com.example.ui.theme.DarkAccentLight
-import com.example.ui.theme.DarkSuccess
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseSectionLabel
+import com.example.ui.components.EclipseScreenScaffold
+import com.example.ui.components.EclipseSpacing
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -59,208 +57,186 @@ fun EarTipFitTestScreen(
     modifier: Modifier = Modifier
 ) {
     val soundMode by viewModel.soundToolsEngine.currentMode.collectAsState()
-    val progressSec by viewModel.soundToolsEngine.progressSeconds.collectAsState()
-    val totalSec by viewModel.soundToolsEngine.totalDurationSeconds.collectAsState()
+    val fitProgress by viewModel.fitTestProgress.collectAsState()
+    val earbudFinish by viewModel.earbudFinish.collectAsState()
+    val activeError by viewModel.activeError.collectAsState()
     val isTesting = soundMode == ToolMode.FIT_TEST
     val fitResult by viewModel.fitTestResult.collectAsState()
+    val haptic = LocalHapticFeedback.current
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF121314))
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 8.dp)
-            .testTag("ear_tip_fit_test_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally
+    EclipseScreenScaffold(
+        title = stringResource(R.string.title_fit_test),
+        onBack = {
+            viewModel.stopSoundTool()
+            viewModel.navigateTo(AppScreen.HOME)
+        },
+        inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
+        onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },
+        onErrorDismiss = { viewModel.clearError(ErrorScope.AUDIO_TOOLS) },
+        modifier = modifier.testTag("ear_tip_fit_test_screen")
     ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = {
-                    viewModel.stopSoundTool()
-                    viewModel.navigateTo(AppScreen.HOME)
-                },
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF222428))
+        val heroPane: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White
+                EclipseArtwork(height = 156.dp, finish = earbudFinish)
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Check Your Acoustic Seal",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "A snug ear tip seal prevents bass leakage and maximizes Active Noise Cancellation effectiveness. Insert both earbuds before testing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
-
-            Text(
-                text = "Ear Tip Fit Test",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-
-            Spacer(modifier = Modifier.size(42.dp))
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        EclipseArtwork(height = 140.dp)
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "Check Your Acoustic Seal",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = "A snug ear tip seal prevents bass leakage and maximizes Active Noise Cancellation effectiveness. Insert both earbuds before testing.",
-            fontSize = 12.sp,
-            color = Color(0xFF9EA0A6),
-            textAlign = TextAlign.Center,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 10.dp)
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (isTesting) {
-            Card(
+        val testAndResultsPane: @Composable () -> Unit = {
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E2024)),
-                border = BorderStroke(1.dp, DarkAccent)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(
-                        color = DarkAccent,
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = "Analyzing Acoustic Reflection...",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Playing frequency calibration sweep",
-                        fontSize = 12.sp,
-                        color = Color(0xFF9EA0A6)
-                    )
+                if (isTesting) {
+                    EclipseMinimalCard(borderColor = MaterialTheme.colorScheme.primary) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Analyzing Acoustic Reflection...",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Playing frequency calibration sweep (${(fitProgress * 100).toInt()}%)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LinearProgressIndicator(
+                                progress = { fitProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    val currentResult = fitResult
+                    if (currentResult != null) {
+                        EclipseMinimalCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                EclipseSectionLabel(text = "SEAL TEST RESULTS")
+                                EarbudSealResultRow(
+                                    earbudLabel = "Left Earbud",
+                                    hasGoodSeal = currentResult.first
+                                )
+                                EarbudSealResultRow(
+                                    earbudLabel = "Right Earbud",
+                                    hasGoodSeal = currentResult.second
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-        } else if (fitResult != null) {
-            // Results Display
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E2024)),
-                border = BorderStroke(1.dp, Color(0xFF2C2F36))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.startFitTest()
+                    },
+                    enabled = !isTesting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("start_fit_test_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
                 ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "SEAL TEST RESULTS",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF8E9199),
-                        letterSpacing = 1.sp
+                        text = if (fitResult != null) "Retest Seal" else "Begin Seal Test",
+                        style = MaterialTheme.typography.labelLarge
                     )
-
-                    // Left Ear Result
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(DarkSuccess.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = DarkSuccess, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("Left Earbud", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp)
-                                Text("Good acoustic seal", color = DarkSuccess, fontSize = 12.sp)
-                            }
-                        }
-                        Text("GREAT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkSuccess)
-                    }
-
-                    // Right Ear Result
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(DarkSuccess.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = DarkSuccess, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text("Right Earbud", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp)
-                                Text("Good acoustic seal", color = DarkSuccess, fontSize = 12.sp)
-                            }
-                        }
-                        Text("GREAT", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = DarkSuccess)
-                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = {
-                viewModel.startFitTest()
-            },
-            enabled = !isTesting,
-            modifier = Modifier
-                .fillMaxWidth(0.85f)
-                .height(52.dp)
-                .testTag("start_fit_test_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = DarkAccent),
-            shape = RoundedCornerShape(26.dp)
-        ) {
-            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = if (fitResult != null) "Retest Seal" else "Begin Seal Test",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = Color.White
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 600.dp
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(modifier = Modifier.weight(1f)) { heroPane() }
+                    Box(modifier = Modifier.weight(1f)) { testAndResultsPane() }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)) {
+                    heroPane()
+                    testAndResultsPane()
+                }
+            }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(24.dp))
+@Composable
+private fun EarbudSealResultRow(
+    earbudLabel: String,
+    hasGoodSeal: Boolean
+) {
+    val statusColor = if (hasGoodSeal) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+    val statusIcon = if (hasGoodSeal) Icons.Default.CheckCircle else Icons.Default.WarningAmber
+    val detailText = if (hasGoodSeal) "Good acoustic seal" else "Try adjusting or changing ear tip size"
+    val badgeText = if (hasGoodSeal) "GREAT" else "ADJUST"
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(statusColor.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(statusIcon, contentDescription = null, tint = statusColor, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(earbudLabel, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(detailText, style = MaterialTheme.typography.bodySmall, color = statusColor)
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(badgeText, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = statusColor)
     }
 }

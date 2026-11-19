@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,14 +20,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -46,16 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.DarkAccent
-import com.example.ui.theme.DarkAccentLight
 
 /**
  * Step-by-step Interactive Hearing Calibration Wizard.
@@ -101,15 +94,15 @@ fun HearingCalibrationDialog(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(DarkAccent.copy(alpha = 0.2f)),
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Hearing,
                         contentDescription = null,
-                        tint = DarkAccent,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -117,14 +110,13 @@ fun HearingCalibrationDialog(
                 Column {
                     Text(
                         text = "Ear Calibration Wizard",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "Frequency ${currentStepIndex + 1} of ${testFrequencies.size}",
-                        color = DarkAccentLight,
-                        fontSize = 12.sp
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -141,8 +133,8 @@ fun HearingCalibrationDialog(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = DarkAccent,
-                    trackColor = Color(0xFF2C2F36)
+                    color = MaterialTheme.colorScheme.secondary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -150,9 +142,9 @@ fun HearingCalibrationDialog(
                 // Frequency Focus Display Card
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF14161A)),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, Color(0xFF2C2F36))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(
                         modifier = Modifier
@@ -162,14 +154,13 @@ fun HearingCalibrationDialog(
                     ) {
                         Text(
                             text = if (currentFrequency >= 1000) "${currentFrequency / 1000} kHz" else "$currentFrequency Hz",
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = getFrequencyDescription(currentFrequency),
-                            fontSize = 12.sp,
-                            color = Color(0xFF9CA3AF),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
 
@@ -188,10 +179,13 @@ fun HearingCalibrationDialog(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isPlayingTone) Color(0xFFEF4444) else DarkAccent
+                                containerColor = if (isPlayingTone) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                contentColor = if (isPlayingTone) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary
                             ),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("hearing_test_play_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("hearing_test_play_button")
                         ) {
                             Icon(
                                 imageVector = if (isPlayingTone) Icons.Default.Stop else Icons.Default.PlayArrow,
@@ -201,7 +195,7 @@ fun HearingCalibrationDialog(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isPlayingTone) "Stop Tone" else "Play Test Tone",
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -217,15 +211,13 @@ fun HearingCalibrationDialog(
                 ) {
                     Text(
                         text = "Detection Level",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFD1D5DB)
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${(toneAmplitude * 100).toInt()}%",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DarkAccentLight
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -239,17 +231,17 @@ fun HearingCalibrationDialog(
                     },
                     valueRange = 0.02f..0.40f,
                     colors = SliderDefaults.colors(
-                        thumbColor = DarkAccentLight,
-                        activeTrackColor = DarkAccent,
-                        inactiveTrackColor = Color(0xFF2C2F36)
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.secondary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
                     modifier = Modifier.testTag("hearing_level_slider")
                 )
 
                 Text(
                     text = "Adjust until the tone is just barely audible in your earbuds, then confirm.",
-                    fontSize = 11.sp,
-                    color = Color(0xFF8E9199),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
@@ -272,9 +264,14 @@ fun HearingCalibrationDialog(
                         toneAmplitude = 0.12f
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = DarkAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                ),
                 shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("hearing_next_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("hearing_next_button")
             ) {
                 if (isLastStep) {
                     Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -290,12 +287,16 @@ fun HearingCalibrationDialog(
                 onClick = {
                     onStopTone()
                     onDismiss()
-                }
+                },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = Color(0xFF9CA3AF))
+                Text("Cancel")
             }
         },
-        containerColor = Color(0xFF1E2024),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         shape = RoundedCornerShape(20.dp),
         modifier = modifier.testTag("hearing_calibration_dialog")
     )

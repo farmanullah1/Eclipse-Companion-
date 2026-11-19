@@ -4,10 +4,13 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import com.example.domain.ChannelCheckMode
+import com.example.domain.FrequencySweepCalculator
+import com.example.domain.SleepFadeCalculator
+import com.example.domain.SweepChannel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,7 +27,9 @@ enum class ToolMode(val durationSeconds: Int = 0, val amplitude: Float = 0f) {
     DRAIN_MOISTURE(30, 0.5f),
     RELAXATION(600, 0.35f),
     FIND_MY_EARBUDS(15, 0.65f),
-    FIT_TEST(5, 0.35f)
+    FIT_TEST(5, 0.35f),
+    CHANNEL_CHECK(2, 0.30f),
+    FREQUENCY_SWEEP(12, 0.25f)
 }
 
 enum class RelaxationSound(val displayName: String) {
@@ -48,206 +53,438 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     private val _activeRelaxationSound = MutableStateFlow(RelaxationSound.RAIN)
     val activeRelaxationSound: StateFlow<RelaxationSound> = _activeRelaxationSound.asStateFlow()
 
+    private val _isFadingOut = MutableStateFlow(false)
+    val isFadingOut: StateFlow<Boolean> = _isFadingOut.asStateFlow()
+
+    private val _sweepHz = MutableStateFlow(0)
+    val sweepHz: StateFlow<Int> = _sweepHz.asStateFlow()
+
+    private val _sweepProgress = MutableStateFlow(0f)
+    val sweepProgress: StateFlow<Float> = _sweepProgress.asStateFlow()
+
+    private val _sweepChannel = MutableStateFlow(SweepChannel.BOTH)
+    val sweepChannel: StateFlow<SweepChannel> = _sweepChannel.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
     private val isPlaying = AtomicBoolean(false)
     private var playbackJob: Job? = null
     private var audioTrack: AudioTrack? = null
+    private var lastAutoFadeEnabled: Boolean = true
 
-    fun selectRelaxationSound(sound: RelaxationSound) {
+    fun clearError() {
+        _errorMessage.value = null
+    }
+
+    fun selectRelaxationSound(sound: RelaxationSound, autoFadeOut: Boolean = lastAutoFadeEnabled) {
         _activeRelaxationSound.value = sound
+        lastAutoFadeEnabled = autoFadeOut
         if (_currentMode.value == ToolMode.RELAXATION && isPlaying.get()) {
+            val currentMins = (_totalDurationSeconds.value / 60).coerceAtLeast(1)
             stop()
-            startRelaxation(sound, _totalDurationSeconds.value)
+            startRelaxation(sound, currentMins, autoFadeOut)
         }
     }
 
     fun startCleanDust(durationSeconds: Int = ToolMode.CLEAN_DUST.durationSeconds) {
         stop()
+        _errorMessage.value = null
         _currentMode.value = ToolMode.CLEAN_DUST
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
         isPlaying.set(true)
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createTrack()
-            audioTrack = track
-            track.play()
-
-            val sampleRate = 44100
-            val buffer = ShortArray(1024)
-            var phase = 0.0
-            val startTime = System.currentTimeMillis()
-
-            while (isActive && isPlaying.get()) {
-                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
-                _progressSeconds.value = elapsedSec
-                if (elapsedSec >= durationSeconds) break
-
-                // High energy diaphragm sweep between 350Hz and 650Hz
-                val progress = (elapsedSec.toDouble() / durationSeconds).coerceIn(0.0, 1.0)
-                val freq = 350.0 + progress * 300.0
-
-                for (i in buffer.indices) {
-                    val sample = sin(phase) * ToolMode.CLEAN_DUST.amplitude
-                    buffer[i] = (sample * 32767.0).toInt().toShort()
-                    phase += 2.0 * PI * freq / sampleRate
-                    if (phase > 2.0 * PI) phase -= 2.0 * PI
-                }
-                track.write(buffer, 0, buffer.size)
+            val track = createTrackOrReportError("Unable to start Clean Dust audio output.") ?: run {
+                stop()
+                return@launch
             }
-            stop()
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                val startTime = System.currentTimeMillis()
+
+                while (isActive && isPlaying.get()) {
+                    val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
+                    _progressSeconds.value = elapsedSec
+                    if (elapsedSec >= durationSeconds) break
+
+                    val progress = (elapsedSec.toDouble() / durationSeconds).coerceIn(0.0, 1.0)
+                    val freq = 350.0 + progress * 300.0
+
+                    for (i in buffer.indices) {
+                        val sample = sin(phase) * ToolMode.CLEAN_DUST.amplitude
+                        buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        phase += 2.0 * PI * freq / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Audio stream interrupted during Clean Dust playback."
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Clean Dust playback error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
         }
     }
 
     fun startDrainMoisture(durationSeconds: Int = ToolMode.DRAIN_MOISTURE.durationSeconds) {
         stop()
+        _errorMessage.value = null
         _currentMode.value = ToolMode.DRAIN_MOISTURE
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
         isPlaying.set(true)
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createTrack()
-            audioTrack = track
-            track.play()
-
-            val sampleRate = 44100
-            val buffer = ShortArray(1024)
-            var phase = 0.0
-            val startTime = System.currentTimeMillis()
-
-            while (isActive && isPlaying.get()) {
-                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
-                _progressSeconds.value = elapsedSec
-                if (elapsedSec >= durationSeconds) break
-
-                // Low-frequency hydraulic displacement pulse: 145Hz pulses with rhythmic amplitude modulation
-                val cycleSec = (System.currentTimeMillis() % 1000) / 1000.0
-                val amp = if (cycleSec < 0.6) ToolMode.DRAIN_MOISTURE.amplitude.toDouble() else 0.05
-                val freq = 145.0
-
-                for (i in buffer.indices) {
-                    val sample = sin(phase) * amp
-                    buffer[i] = (sample * 32767.0).toInt().toShort()
-                    phase += 2.0 * PI * freq / sampleRate
-                    if (phase > 2.0 * PI) phase -= 2.0 * PI
-                }
-                track.write(buffer, 0, buffer.size)
+            val track = createTrackOrReportError("Unable to start Drain Moisture audio output.") ?: run {
+                stop()
+                return@launch
             }
-            stop()
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                val startTime = System.currentTimeMillis()
+
+                while (isActive && isPlaying.get()) {
+                    val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
+                    _progressSeconds.value = elapsedSec
+                    if (elapsedSec >= durationSeconds) break
+
+                    val cycleSec = (System.currentTimeMillis() % 1000) / 1000.0
+                    val amp = if (cycleSec < 0.6) ToolMode.DRAIN_MOISTURE.amplitude.toDouble() else 0.05
+                    val freq = 145.0
+
+                    for (i in buffer.indices) {
+                        val sample = sin(phase) * amp
+                        buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        phase += 2.0 * PI * freq / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Audio stream interrupted during Drain Moisture playback."
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Drain Moisture playback error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
         }
     }
 
-    fun startRelaxation(sound: RelaxationSound, durationMinutes: Int = 10) {
+    fun startRelaxation(
+        sound: RelaxationSound,
+        durationMinutes: Int = 10,
+        autoFadeOut: Boolean = true
+    ) {
         stop()
+        _errorMessage.value = null
+        lastAutoFadeEnabled = autoFadeOut
         _currentMode.value = ToolMode.RELAXATION
         _activeRelaxationSound.value = sound
-        val totalSec = durationMinutes * 60
+        val safeMinutes = durationMinutes.coerceIn(1, 60)
+        val totalSec = safeMinutes * 60
+        val totalMillis = totalSec * 1000L
         _totalDurationSeconds.value = totalSec
         _progressSeconds.value = 0
+        _isFadingOut.value = false
         isPlaying.set(true)
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createTrack()
+            val track = createTrackOrReportError("Unable to start Relaxation audio output.") ?: run {
+                stop()
+                return@launch
+            }
             audioTrack = track
-            track.play()
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                val random = Random()
+                var filterState = 0.0
+                var wavePhase = 0.0
+                val startTime = System.currentTimeMillis()
 
-            val sampleRate = 44100
-            val buffer = ShortArray(1024)
-            val random = Random()
-            var filterState = 0.0
-            var wavePhase = 0.0
-            val startTime = System.currentTimeMillis()
+                while (isActive && isPlaying.get()) {
+                    val elapsedMillis = System.currentTimeMillis() - startTime
+                    val elapsedSec = (elapsedMillis / 1000L).toInt()
+                    _progressSeconds.value = elapsedSec
+                    if (elapsedSec >= totalSec) break
 
-            while (isActive && isPlaying.get()) {
-                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
-                _progressSeconds.value = elapsedSec
-                if (elapsedSec >= totalSec) break
+                    val fadeGain = SleepFadeCalculator.computeFadeGain(
+                        elapsedMillis = elapsedMillis,
+                        totalMillis = totalMillis,
+                        fadeEnabled = autoFadeOut
+                    )
+                    _isFadingOut.value = SleepFadeCalculator.isFadingOut(
+                        elapsedMillis = elapsedMillis,
+                        totalMillis = totalMillis,
+                        fadeEnabled = autoFadeOut
+                    )
 
-                when (sound) {
-                    RelaxationSound.RAIN -> {
-                        // Pink noise / rain drop acoustic synthesis
-                        for (i in buffer.indices) {
-                            val white = (random.nextGaussian() * 0.18).coerceIn(-1.0, 1.0)
-                            filterState = 0.94 * filterState + 0.06 * white
-                            buffer[i] = (filterState * 32767.0).toInt().toShort()
+                    when (sound) {
+                        RelaxationSound.RAIN -> {
+                            for (i in buffer.indices) {
+                                val white = (random.nextGaussian() * 0.18).coerceIn(-1.0, 1.0)
+                                filterState = 0.94 * filterState + 0.06 * white
+                                buffer[i] = (filterState * fadeGain * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                            }
                         }
-                    }
-                    RelaxationSound.OCEAN -> {
-                        // Periodic swell using slow sine modulation
-                        val swell = (sin(wavePhase) + 1.0) * 0.5 * 0.28
-                        wavePhase += 2.0 * PI * 0.12 / sampleRate
-                        if (wavePhase > 2.0 * PI) wavePhase -= 2.0 * PI
-
-                        for (i in buffer.indices) {
-                            val white = (random.nextGaussian() * swell).coerceIn(-1.0, 1.0)
-                            filterState = 0.9 * filterState + 0.1 * white
-                            buffer[i] = (filterState * 32767.0).toInt().toShort()
-                        }
-                    }
-                    RelaxationSound.ZEN_BELL -> {
-                        // Gentle ambient Tibetan harmonic sine bell with decay
-                        val t = (elapsedSec % 10) + ((System.currentTimeMillis() % 1000) / 1000.0)
-                        val decay = Math.exp(-t * 0.45) * 0.35
-                        for (i in buffer.indices) {
-                            val sample = (sin(wavePhase * 432.0) + 0.5 * sin(wavePhase * 864.0)) * decay
-                            wavePhase += 2.0 * PI / sampleRate
+                        RelaxationSound.OCEAN -> {
+                            val swell = (sin(wavePhase) + 1.0) * 0.5 * 0.28
+                            wavePhase += 2.0 * PI * 0.12 / sampleRate
                             if (wavePhase > 2.0 * PI) wavePhase -= 2.0 * PI
-                            buffer[i] = (sample * 32767.0).toInt().toShort()
+
+                            for (i in buffer.indices) {
+                                val white = (random.nextGaussian() * swell).coerceIn(-1.0, 1.0)
+                                filterState = 0.9 * filterState + 0.1 * white
+                                buffer[i] = (filterState * fadeGain * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                            }
+                        }
+                        RelaxationSound.ZEN_BELL -> {
+                            val t = (elapsedSec % 10) + ((System.currentTimeMillis() % 1000) / 1000.0)
+                            val decay = Math.exp(-t * 0.45) * 0.35
+                            for (i in buffer.indices) {
+                                val sample = (sin(wavePhase * 432.0) + 0.5 * sin(wavePhase * 864.0)) * decay * fadeGain
+                                wavePhase += 2.0 * PI / sampleRate
+                                if (wavePhase > 2.0 * PI) wavePhase -= 2.0 * PI
+                                buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                            }
+                        }
+                        RelaxationSound.WHITE_NOISE -> {
+                            for (i in buffer.indices) {
+                                val sample = (random.nextGaussian() * 0.12).coerceIn(-0.9, 0.9) * fadeGain
+                                buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                            }
                         }
                     }
-                    RelaxationSound.WHITE_NOISE -> {
-                        for (i in buffer.indices) {
-                            val sample = (random.nextGaussian() * 0.12).coerceIn(-0.9, 0.9)
-                            buffer[i] = (sample * 32767.0).toInt().toShort()
-                        }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Soundscape audio interrupted by system route change."
+                        break
                     }
                 }
-                track.write(buffer, 0, buffer.size)
+            } catch (e: Exception) {
+                _errorMessage.value = "Soundscape playback error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
             }
-            stop()
         }
     }
 
     fun playHearingTestTone(freqHz: Double, amplitude: Float = 0.15f, durationMs: Long = 600) {
         stop()
+        _errorMessage.value = null
         isPlaying.set(true)
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createTrack()
-            audioTrack = track
-            track.play()
-
-            val sampleRate = 44100
-            val totalSamples = (sampleRate * (durationMs / 1000.0)).toInt()
-            val buffer = ShortArray(1024)
-            var phase = 0.0
-            var sampleCount = 0
-
-            val rampSamples = (sampleRate * 0.02).toInt() // 20ms attack/decay to prevent clicks
-            val safeAmp = amplitude.coerceIn(0.01f, 0.4f)
-
-            while (isActive && isPlaying.get() && sampleCount < totalSamples) {
-                val chunkSize = minOf(buffer.size, totalSamples - sampleCount)
-                for (i in 0 until chunkSize) {
-                    val currentSample = sampleCount + i
-                    val env = when {
-                        currentSample < rampSamples -> currentSample.toFloat() / rampSamples
-                        currentSample > totalSamples - rampSamples -> (totalSamples - currentSample).toFloat() / rampSamples
-                        else -> 1.0f
-                    }
-                    val sample = sin(phase) * safeAmp * env
-                    buffer[i] = (sample * 32767.0).toInt().toShort()
-                    phase += 2.0 * PI * freqHz / sampleRate
-                    if (phase > 2.0 * PI) phase -= 2.0 * PI
-                }
-                track.write(buffer, 0, chunkSize)
-                sampleCount += chunkSize
+            val track = createTrackOrReportError("Unable to play test tone on audio device.") ?: run {
+                stop()
+                return@launch
             }
-            stop()
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val totalSamples = (sampleRate * (durationMs / 1000.0)).toInt()
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                var sampleCount = 0
+
+                val rampSamples = (sampleRate * 0.02).toInt().coerceAtLeast(1)
+                val safeAmp = amplitude.coerceIn(0.01f, 0.4f)
+
+                while (isActive && isPlaying.get() && sampleCount < totalSamples) {
+                    val chunkSize = minOf(buffer.size, totalSamples - sampleCount)
+                    for (i in 0 until chunkSize) {
+                        val currentSample = sampleCount + i
+                        val env = when {
+                            currentSample < rampSamples -> currentSample.toFloat() / rampSamples
+                            currentSample > totalSamples - rampSamples -> (totalSamples - currentSample).toFloat() / rampSamples
+                            else -> 1.0f
+                        }
+                        val sample = sin(phase) * safeAmp * env
+                        buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        phase += 2.0 * PI * freqHz / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, chunkSize)
+                    if (written < 0) {
+                        _errorMessage.value = "Audio stream failed while playing tone."
+                        break
+                    }
+                    sampleCount += chunkSize
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Tone playback error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
         }
     }
 
+    fun playChannelCheckTone(mode: ChannelCheckMode, balanceTrim: Float = 0f, durationMs: Long = 1400L) {
+        stop()
+        _errorMessage.value = null
+        _currentMode.value = ToolMode.CHANNEL_CHECK
+        isPlaying.set(true)
+        playbackJob = coroutineScope.launch(Dispatchers.Default) {
+            val track = createStereoTrackOrReportError("Unable to open stereo audio channel.") ?: run {
+                stop()
+                return@launch
+            }
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val totalSamples = (sampleRate * (durationMs / 1000.0)).toInt()
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                var sampleCount = 0
+                val rampSamples = (sampleRate * 0.03).toInt().coerceAtLeast(1)
+                val trim = balanceTrim.coerceIn(-1f, 1f)
+                val baseLeftGain = (1f - trim.coerceAtLeast(0f))
+                val baseRightGain = (1f + trim.coerceAtMost(0f))
+
+                val freq = when (mode) {
+                    ChannelCheckMode.LEFT_ONLY -> 440.0
+                    ChannelCheckMode.RIGHT_ONLY -> 523.25
+                    ChannelCheckMode.STEREO_CENTER -> 440.0
+                    ChannelCheckMode.PHASE_CHECK -> 330.0
+                }
+
+                while (isActive && isPlaying.get() && sampleCount < totalSamples) {
+                    val chunkPairs = minOf(buffer.size / 2, totalSamples - sampleCount)
+                    for (i in 0 until chunkPairs) {
+                        val idx = sampleCount + i
+                        val env = when {
+                            idx < rampSamples -> idx.toFloat() / rampSamples
+                            idx > totalSamples - rampSamples -> (totalSamples - idx).toFloat() / rampSamples
+                            else -> 1.0f
+                        }
+                        val tone = sin(phase) * ToolMode.CHANNEL_CHECK.amplitude * env
+                        val (lSample, rSample) = when (mode) {
+                            ChannelCheckMode.LEFT_ONLY -> (tone * baseLeftGain) to 0.0
+                            ChannelCheckMode.RIGHT_ONLY -> 0.0 to (tone * baseRightGain)
+                            ChannelCheckMode.STEREO_CENTER -> (tone * baseLeftGain) to (tone * baseRightGain)
+                            ChannelCheckMode.PHASE_CHECK -> (tone * baseLeftGain) to (-tone * baseRightGain)
+                        }
+                        buffer[i * 2] = (lSample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        buffer[i * 2 + 1] = (rSample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        phase += 2.0 * PI * freq / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, chunkPairs * 2)
+                    if (written < 0) {
+                        _errorMessage.value = "Stereo channel check stream interrupted."
+                        break
+                    }
+                    sampleCount += chunkPairs
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Channel check error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
+        }
+    }
+
+    fun startFrequencySweep(
+        channel: SweepChannel,
+        balanceTrim: Float = 0f,
+        durationSeconds: Int = ToolMode.FREQUENCY_SWEEP.durationSeconds
+    ) {
+        stop()
+        _errorMessage.value = null
+        _currentMode.value = ToolMode.FREQUENCY_SWEEP
+        _sweepChannel.value = channel
+        _totalDurationSeconds.value = durationSeconds
+        _progressSeconds.value = 0
+        _sweepProgress.value = 0f
+        _sweepHz.value = FrequencySweepCalculator.MIN_HZ
+        isPlaying.set(true)
+
+        playbackJob = coroutineScope.launch(Dispatchers.Default) {
+            val track = createStereoTrackOrReportError("Unable to start 20Hz–16kHz frequency sweep.") ?: run {
+                stop()
+                return@launch
+            }
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                val startTime = System.currentTimeMillis()
+                val totalMillis = (durationSeconds.coerceAtLeast(3)) * 1000L
+                val trim = balanceTrim.coerceIn(-1f, 1f)
+                val baseLeft = 1f - trim.coerceAtLeast(0f)
+                val baseRight = 1f + trim.coerceAtMost(0f)
+
+                while (isActive && isPlaying.get()) {
+                    val elapsedMillis = System.currentTimeMillis() - startTime
+                    if (elapsedMillis >= totalMillis) break
+                    val progress = (elapsedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
+                    val hz = FrequencySweepCalculator.frequencyAtProgress(progress)
+                    _sweepProgress.value = progress
+                    _sweepHz.value = hz
+                    _progressSeconds.value = (elapsedMillis / 1000L).toInt()
+
+                    val fadeIn = (elapsedMillis / 150f).coerceIn(0f, 1f)
+                    val fadeOut = ((totalMillis - elapsedMillis) / 250f).coerceIn(0f, 1f)
+                    val amp = ToolMode.FREQUENCY_SWEEP.amplitude * minOf(fadeIn, fadeOut)
+
+                    val leftMul = when (channel) {
+                        SweepChannel.LEFT -> baseLeft
+                        SweepChannel.BOTH -> baseLeft
+                        SweepChannel.RIGHT -> 0f
+                    }
+                    val rightMul = when (channel) {
+                        SweepChannel.RIGHT -> baseRight
+                        SweepChannel.BOTH -> baseRight
+                        SweepChannel.LEFT -> 0f
+                    }
+
+                    for (i in 0 until buffer.size step 2) {
+                        val s = sin(phase) * amp
+                        buffer[i] = (s * leftMul * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        buffer[i + 1] = (s * rightMul * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        phase += 2.0 * PI * hz.toDouble() / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Audio output interrupted during frequency sweep."
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Frequency sweep error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
+        }
+    }
+
+    fun playLatencyPulseOnce() {
+        playHearingTestTone(freqHz = 880.0, amplitude = 0.25f, durationMs = 75L)
+    }
+
     fun stop() {
-        if (!isPlaying.getAndSet(false)) return
+        isPlaying.getAndSet(false)
         playbackJob?.cancel()
         playbackJob = null
         try {
@@ -259,59 +496,73 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
         audioTrack = null
         _currentMode.value = ToolMode.IDLE
         _progressSeconds.value = 0
+        _isFadingOut.value = false
+        _sweepProgress.value = 0f
+        _sweepHz.value = 0
     }
 
     fun startLocatorChirp(side: String = "BOTH", durationSeconds: Int = 15) {
         stop()
+        _errorMessage.value = null
         _currentMode.value = ToolMode.FIND_MY_EARBUDS
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
         isPlaying.set(true)
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createStereoTrack()
-            audioTrack = track
-            track.play()
-
-            val sampleRate = 44100
-            val buffer = ShortArray(1024)
-            var phase = 0.0
-            val startTime = System.currentTimeMillis()
-
-            val playLeft = side == "LEFT" || side == "BOTH"
-            val playRight = side == "RIGHT" || side == "BOTH"
-
-            while (isActive && isPlaying.get()) {
-                val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
-                _progressSeconds.value = elapsedSec
-                if (elapsedSec >= durationSeconds) break
-
-                // Safe volume ramp-up over 3 seconds
-                val ramp = (elapsedSec.toFloat() / 3f).coerceIn(0.2f, 1.0f)
-                val targetAmp = ToolMode.FIND_MY_EARBUDS.amplitude * ramp
-
-                // Chirp sweep between 2400 Hz and 4400 Hz repeating every 500ms
-                val cycleTime = (System.currentTimeMillis() % 500) / 500.0
-                val freq = 2400.0 + cycleTime * 2000.0
-                val chirpActive = cycleTime < 0.75
-
-                for (i in 0 until buffer.size step 2) {
-                    val rawSample = if (chirpActive) sin(phase) * targetAmp else 0.0
-                    val sampleShort = (rawSample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
-                    buffer[i] = if (playLeft) sampleShort else 0
-                    buffer[i + 1] = if (playRight) sampleShort else 0
-
-                    phase += 2.0 * PI * freq / sampleRate
-                    if (phase > 2.0 * PI) phase -= 2.0 * PI
-                }
-                track.write(buffer, 0, buffer.size)
+            val track = createStereoTrackOrReportError("Unable to start Find My Earbuds alarm.") ?: run {
+                stop()
+                return@launch
             }
-            stop()
+            audioTrack = track
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                val startTime = System.currentTimeMillis()
+
+                val playLeft = side == "LEFT" || side == "BOTH"
+                val playRight = side == "RIGHT" || side == "BOTH"
+
+                while (isActive && isPlaying.get()) {
+                    val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
+                    _progressSeconds.value = elapsedSec
+                    if (elapsedSec >= durationSeconds) break
+
+                    val ramp = (elapsedSec.toFloat() / 3f).coerceIn(0.2f, 1.0f)
+                    val targetAmp = ToolMode.FIND_MY_EARBUDS.amplitude * ramp
+
+                    val cycleTime = (System.currentTimeMillis() % 500) / 500.0
+                    val freq = 2400.0 + cycleTime * 2000.0
+                    val chirpActive = cycleTime < 0.75
+
+                    for (i in 0 until buffer.size step 2) {
+                        val rawSample = if (chirpActive) sin(phase) * targetAmp else 0.0
+                        val sampleShort = (rawSample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        buffer[i] = if (playLeft) sampleShort else 0
+                        buffer[i + 1] = if (playRight) sampleShort else 0
+
+                        phase += 2.0 * PI * freq / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Locator chime interrupted by system audio change."
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Locator alarm error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+            }
         }
     }
 
     fun startFitTestSweep(onProgress: (Float) -> Unit, onFinished: (leftGood: Boolean, rightGood: Boolean) -> Unit) {
         stop()
+        _errorMessage.value = null
         _currentMode.value = ToolMode.FIT_TEST
         val durationSeconds = 5
         _totalDurationSeconds.value = durationSeconds
@@ -319,89 +570,136 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
         isPlaying.set(true)
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
-            val track = createStereoTrack()
-            audioTrack = track
-            track.play()
-
-            val sampleRate = 44100
-            val buffer = ShortArray(1024)
-            var phase = 0.0
-            val startTime = System.currentTimeMillis()
-            val totalMillis = durationSeconds * 1000L
-
-            while (isActive && isPlaying.get()) {
-                val elapsedMillis = System.currentTimeMillis() - startTime
-                val progress = (elapsedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
-                onProgress(progress)
-                if (elapsedMillis >= totalMillis) break
-
-                // Logarithmic frequency sweep from 50Hz up to 8000Hz
-                val freq = 50.0 * Math.pow(160.0, progress.toDouble())
-
-                for (i in 0 until buffer.size step 2) {
-                    val sample = sin(phase) * ToolMode.FIT_TEST.amplitude
-                    val sShort = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
-                    buffer[i] = sShort
-                    buffer[i + 1] = sShort
-                    phase += 2.0 * PI * freq / sampleRate
-                    if (phase > 2.0 * PI) phase -= 2.0 * PI
-                }
-                track.write(buffer, 0, buffer.size)
+            val track = createStereoTrackOrReportError("Unable to start Fit Test sweep.") ?: run {
+                stop()
+                return@launch
             }
-            stop()
-            onFinished(true, true)
+            audioTrack = track
+            var completedNormally = false
+            try {
+                track.play()
+                val sampleRate = 44100
+                val buffer = ShortArray(1024)
+                var phase = 0.0
+                val startTime = System.currentTimeMillis()
+                val totalMillis = durationSeconds * 1000L
+
+                while (isActive && isPlaying.get()) {
+                    val elapsedMillis = System.currentTimeMillis() - startTime
+                    val progress = (elapsedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
+                    onProgress(progress)
+                    if (elapsedMillis >= totalMillis) {
+                        completedNormally = true
+                        break
+                    }
+
+                    val freq = 50.0 * Math.pow(160.0, progress.toDouble())
+                    for (i in 0 until buffer.size step 2) {
+                        val sample = sin(phase) * ToolMode.FIT_TEST.amplitude
+                        val sShort = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+                        buffer[i] = sShort
+                        buffer[i + 1] = sShort
+                        phase += 2.0 * PI * freq / sampleRate
+                        if (phase > 2.0 * PI) phase -= 2.0 * PI
+                    }
+                    val written = track.write(buffer, 0, buffer.size)
+                    if (written < 0) {
+                        _errorMessage.value = "Fit test audio stream failed."
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                _errorMessage.value = "Fit test error: ${e.message ?: "Audio unavailable"}"
+            } finally {
+                stop()
+                if (completedNormally) {
+                    onFinished(true, true)
+                }
+            }
         }
     }
 
-    private fun createStereoTrack(): AudioTrack {
-        val sampleRate = 44100
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val audioFormat = AudioFormat.Builder()
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .build()
+    private fun createStereoTrackOrReportError(errorLabel: String): AudioTrack? {
+        return try {
+            val sampleRate = 44100
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                _errorMessage.value = "$errorLabel (Audio buffer unavailable)"
+                return null
+            }
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val audioFormat = AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .build()
 
-        return AudioTrack(
-            audioAttributes,
-            audioFormat,
-            minBuf * 2,
-            AudioTrack.MODE_STREAM,
-            AudioManager.AUDIO_SESSION_ID_GENERATE
-        )
+            val track = AudioTrack(
+                audioAttributes,
+                audioFormat,
+                minBuf * 2,
+                AudioTrack.MODE_STREAM,
+                AudioManager.AUDIO_SESSION_ID_GENERATE
+            )
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                _errorMessage.value = "$errorLabel (Track initialization failed)"
+                null
+            } else {
+                track
+            }
+        } catch (e: Exception) {
+            _errorMessage.value = "$errorLabel (${e.message ?: "Hardware error"})"
+            null
+        }
     }
 
-    private fun createTrack(): AudioTrack {
-        val sampleRate = 44100
-        val minBuf = AudioTrack.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val audioFormat = AudioFormat.Builder()
-            .setSampleRate(sampleRate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .build()
+    private fun createTrackOrReportError(errorLabel: String): AudioTrack? {
+        return try {
+            val sampleRate = 44100
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                _errorMessage.value = "$errorLabel (Audio buffer unavailable)"
+                return null
+            }
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val audioFormat = AudioFormat.Builder()
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .build()
 
-        return AudioTrack(
-            audioAttributes,
-            audioFormat,
-            minBuf * 2,
-            AudioTrack.MODE_STREAM,
-            AudioManager.AUDIO_SESSION_ID_GENERATE
-        )
+            val track = AudioTrack(
+                audioAttributes,
+                audioFormat,
+                minBuf * 2,
+                AudioTrack.MODE_STREAM,
+                AudioManager.AUDIO_SESSION_ID_GENERATE
+            )
+            if (track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                _errorMessage.value = "$errorLabel (Track initialization failed)"
+                null
+            } else {
+                track
+            }
+        } catch (e: Exception) {
+            _errorMessage.value = "$errorLabel (${e.message ?: "Hardware error"})"
+            null
+        }
     }
 }

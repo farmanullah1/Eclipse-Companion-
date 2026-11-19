@@ -5,6 +5,8 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
+import com.example.widget.EclipseAppWidgetProvider
+
 class EclipseTileService : TileService() {
 
     override fun onStartListening() {
@@ -14,15 +16,16 @@ class EclipseTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val prefs = getSharedPreferences("eclipse_widget_prefs", Context.MODE_PRIVATE)
-        val current = prefs.getString("active_mode", "ANC") ?: "ANC"
+        val prefs = getSharedPreferences(EclipseAppWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
+        val current = prefs.getString(EclipseAppWidgetProvider.KEY_ACTIVE_MODE, "ANC") ?: "ANC"
         val next = when (current) {
             "ANC" -> "NORMAL"
             "NORMAL" -> "TRANSPARENCY"
             else -> "ANC"
         }
-        prefs.edit().putString("active_mode", next).apply()
+        prefs.edit().putString(EclipseAppWidgetProvider.KEY_ACTIVE_MODE, next).apply()
         updateTileState()
+        EclipseAppWidgetProvider.refreshAllWidgets(this)
     }
 
     private fun updateTileState() {

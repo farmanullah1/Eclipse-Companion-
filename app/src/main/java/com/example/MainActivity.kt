@@ -6,18 +6,25 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,42 +32,56 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Hearing
-import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import com.example.ui.screens.CallVoiceStudioScreen
+import com.example.ui.screens.ChannelLatencyScreen
 import com.example.ui.screens.DevicesScanScreen
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.EarTipFitTestScreen
@@ -78,13 +99,52 @@ import com.example.ui.screens.SoundToolsScreen
 import com.example.ui.screens.SpatialAudioScreen
 import com.example.ui.screens.TipsScreen
 import com.example.ui.screens.TouchSettingsScreen
-import com.example.ui.theme.DarkAccent
-import com.example.ui.theme.DarkAccentLight
-import com.example.ui.theme.DarkError
+import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.isWithinDarkSchedule
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
+import java.util.Calendar
+
+private data class TopLevelNavItem(
+    val screen: AppScreen,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val TOP_LEVEL_NAV_ITEMS = listOf(
+    TopLevelNavItem(
+        screen = AppScreen.HOME,
+        label = "Home",
+        selectedIcon = Icons.Filled.Home,
+        unselectedIcon = Icons.Outlined.Home,
+        testTag = "nav_tab_home"
+    ),
+    TopLevelNavItem(
+        screen = AppScreen.TIPS,
+        label = "Tips",
+        selectedIcon = Icons.Filled.Lightbulb,
+        unselectedIcon = Icons.Outlined.Lightbulb,
+        testTag = "nav_tab_tips"
+    ),
+    TopLevelNavItem(
+        screen = AppScreen.PRODUCTS,
+        label = "Specs",
+        selectedIcon = Icons.Filled.Info,
+        unselectedIcon = Icons.Outlined.Info,
+        testTag = "nav_tab_specs"
+    ),
+    TopLevelNavItem(
+        screen = AppScreen.SETTINGS,
+        label = "Settings",
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_tab_settings"
+    )
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -96,7 +156,49 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val activeTheme by viewModel.activeTheme.collectAsState()
-            MyApplicationTheme(appTheme = activeTheme, darkTheme = true) {
+            val appearanceMode by viewModel.appearanceMode.collectAsState()
+            val amoledDark by viewModel.amoledDarkEnabled.collectAsState()
+            val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
+            val highContrast by viewModel.highContrastEnabled.collectAsState()
+            val darkScheduleEnabled by viewModel.darkScheduleEnabled.collectAsState()
+            val scheduleStartHour by viewModel.darkScheduleStartHour.collectAsState()
+            val scheduleEndHour by viewModel.darkScheduleEndHour.collectAsState()
+
+            var currentHour by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) }
+            LaunchedEffect(darkScheduleEnabled) {
+                while (darkScheduleEnabled) {
+                    currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    delay(60_000L)
+                }
+            }
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = if (darkScheduleEnabled) {
+                isWithinDarkSchedule(currentHour, scheduleStartHour, scheduleEndHour)
+            } else {
+                when (appearanceMode) {
+                    AppearanceMode.SYSTEM -> systemDark
+                    AppearanceMode.LIGHT -> false
+                    AppearanceMode.DARK -> true
+                }
+            }
+
+            val view = LocalView.current
+            if (!view.isInEditMode) {
+                SideEffect {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
+                }
+            }
+
+            MyApplicationTheme(
+                appTheme = activeTheme,
+                darkTheme = isDark,
+                amoledDark = amoledDark,
+                dynamicColor = dynamicColor,
+                highContrast = highContrast
+            ) {
                 val currentScreen by viewModel.currentScreen.collectAsState()
                 val notification by viewModel.notification.collectAsState()
 
@@ -106,80 +208,170 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(notification) {
                     if (notification != null) {
-                        delay(3500)
+                        delay(3200)
                         viewModel.dismissNotification()
                     }
                 }
 
-                Scaffold(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFF121314)),
-                    bottomBar = {
-                        AppBottomNavigationBar(
-                            currentScreen = currentScreen,
-                            onSelectScreen = { viewModel.navigateTo(it) }
-                        )
-                    }
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding)
-                            .statusBarsPadding()
-                    ) {
-                        when (currentScreen) {
-                            AppScreen.HOME -> HomeScreen(viewModel = viewModel)
-                            AppScreen.SCAN -> DevicesScanScreen(viewModel = viewModel)
-                            AppScreen.SOUND_SETTINGS -> SoundSettingsScreen(viewModel = viewModel)
-                            AppScreen.TOUCH_SETTINGS -> TouchSettingsScreen(viewModel = viewModel)
-                            AppScreen.HEARING_ASSIST -> HearingAssistScreen(viewModel = viewModel)
-                            AppScreen.RELAXATION -> RelaxationScreen(viewModel = viewModel)
-                            AppScreen.SOUND_TOOLS -> SoundToolsScreen(viewModel = viewModel)
-                            AppScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel = viewModel)
-                            AppScreen.HELP -> HelpScreen(viewModel = viewModel)
-                            AppScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
-                            AppScreen.PRODUCTS -> ProductsScreen(viewModel = viewModel)
-                            AppScreen.TIPS -> TipsScreen(viewModel = viewModel)
-                            AppScreen.EQUALIZER -> EqualizerScreen(viewModel = viewModel)
-                            AppScreen.FIND_MY_EARBUDS -> FindMyEarbudsScreen(viewModel = viewModel)
-                            AppScreen.FIT_TEST -> EarTipFitTestScreen(viewModel = viewModel)
-                            AppScreen.HEARING_HEALTH -> HearingHealthScreen(viewModel = viewModel)
-                            AppScreen.SPATIAL_AUDIO -> SpatialAudioScreen(viewModel = viewModel)
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    val isWideScreen = maxWidth >= 600.dp
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentWindowInsets = WindowInsets(0),
+                            bottomBar = {
+                                if (!isWideScreen) {
+                                    AppBottomNavigationBar(
+                                        currentScreen = currentScreen,
+                                        onSelectScreen = { viewModel.navigateTo(it) }
+                                    )
+                                }
+                            }
+                        ) { innerPadding ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = innerPadding.calculateBottomPadding())
+                                    .statusBarsPadding()
+                            ) {
+                                if (isWideScreen) {
+                                    AppNavigationRail(
+                                        currentScreen = currentScreen,
+                                        onSelectScreen = { viewModel.navigateTo(it) }
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .widthIn(max = 960.dp)
+                                    ) {
+                                        AnimatedContent(
+                                            targetState = currentScreen,
+                                            transitionSpec = {
+                                                val enterOffsetY = if (targetState == AppScreen.HOME) -20 else 20
+                                                (fadeIn(tween(180)) + slideInVertically(tween(200)) { enterOffsetY })
+                                                    .togetherWith(fadeOut(tween(120)))
+                                            },
+                                            label = "screen_transition"
+                                        ) { targetScreen ->
+                                            when (targetScreen) {
+                                                AppScreen.HOME -> HomeScreen(viewModel = viewModel)
+                                                AppScreen.SCAN -> DevicesScanScreen(viewModel = viewModel)
+                                                AppScreen.SOUND_SETTINGS -> SoundSettingsScreen(viewModel = viewModel)
+                                                AppScreen.TOUCH_SETTINGS -> TouchSettingsScreen(viewModel = viewModel)
+                                                AppScreen.HEARING_ASSIST -> HearingAssistScreen(viewModel = viewModel)
+                                                AppScreen.RELAXATION -> RelaxationScreen(viewModel = viewModel)
+                                                AppScreen.SOUND_TOOLS -> SoundToolsScreen(viewModel = viewModel)
+                                                AppScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel = viewModel)
+                                                AppScreen.HELP -> HelpScreen(viewModel = viewModel)
+                                                AppScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
+                                                AppScreen.PRODUCTS -> ProductsScreen(viewModel = viewModel)
+                                                AppScreen.TIPS -> TipsScreen(viewModel = viewModel)
+                                                AppScreen.EQUALIZER -> EqualizerScreen(viewModel = viewModel)
+                                                AppScreen.FIND_MY_EARBUDS -> FindMyEarbudsScreen(viewModel = viewModel)
+                                                AppScreen.FIT_TEST -> EarTipFitTestScreen(viewModel = viewModel)
+                                                AppScreen.HEARING_HEALTH -> HearingHealthScreen(viewModel = viewModel)
+                                                AppScreen.SPATIAL_AUDIO -> SpatialAudioScreen(viewModel = viewModel)
+                                                AppScreen.CHANNEL_LATENCY -> ChannelLatencyScreen(viewModel = viewModel)
+                                                AppScreen.CALL_VOICE_STUDIO -> CallVoiceStudioScreen(viewModel = viewModel)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
-                        // Notification Toast / Banner
+                        // Top-aligned floating toast notification with clean status bar clearance
                         AnimatedVisibility(
                             visible = notification != null,
-                            enter = slideInVertically { it } + fadeIn(),
-                            exit = slideOutVertically { it } + fadeOut(),
+                            enter = slideInVertically { -it } + fadeIn(tween(180)),
+                            exit = slideOutVertically { -it } + fadeOut(tween(150)),
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(16.dp)
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                                .widthIn(max = 560.dp)
+                                .testTag("top_notification_banner")
                         ) {
                             val notif = notification
                             if (notif != null) {
-                                Box(
+                                val containerBg = if (notif.isError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                }
+                                val contentFg = if (notif.isError) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                                val borderCol = if (notif.isError) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                                val iconTint = if (notif.isError) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+
+                                Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(if (notif.isError) Color(0xFF381E20) else Color(0xFF1E2333))
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .border(1.dp, borderCol, RoundedCornerShape(14.dp)),
+                                    color = containerBg,
+                                    tonalElevation = 4.dp,
+                                    shadowElevation = 6.dp
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Icon(
+                                            imageVector = if (notif.isError) Icons.Filled.ErrorOutline else Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = iconTint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
                                         Text(
                                             text = notif.message,
-                                            color = if (notif.isError) Color(0xFFF2A09A) else Color(0xFFE5EAF0),
-                                            fontSize = 13.sp,
+                                            color = contentFg,
+                                            style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Medium,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        TextButton(onClick = { viewModel.dismissNotification() }) {
-                                            Text("Dismiss", color = DarkAccentLight, fontSize = 12.sp)
+                                        TextButton(
+                                            onClick = { viewModel.dismissNotification() },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("top_notification_dismiss")
+                                        ) {
+                                            Text(
+                                                text = "Dismiss",
+                                                color = if (notif.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
                                         }
                                     }
                                 }
@@ -191,9 +383,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.syncListeningModeFromSystem()
+    }
+
     override fun onStop() {
         super.onStop()
-        viewModel.soundToolsEngine.stop()
+        viewModel.stopForegroundAudioMonitors()
+    }
+}
+
+@Composable
+private fun AppNavigationRail(
+    currentScreen: AppScreen,
+    onSelectScreen: (AppScreen) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .navigationBarsPadding()
+            .testTag("app_navigation_rail")
+    ) {
+        Spacer(modifier = Modifier.height(12.dp))
+        TOP_LEVEL_NAV_ITEMS.forEach { item ->
+            val selected = isTopLevelSelected(item.screen, currentScreen)
+            NavigationRailItem(
+                selected = selected,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelectScreen(item.screen)
+                },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = item.label
+                    )
+                },
+                label = {
+                    Text(
+                        text = item.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ),
+                modifier = Modifier.testTag(item.testTag)
+            )
+        }
     }
 }
 
@@ -202,122 +447,65 @@ fun AppBottomNavigationBar(
     currentScreen: AppScreen,
     onSelectScreen: (AppScreen) -> Unit
 ) {
-    Row(
+    val haptic = LocalHapticFeedback.current
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("app_bottom_nav_bar"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .testTag("app_bottom_nav_bar")
     ) {
-        // Floating Pill Bar (Matching Screenshot 1)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(36.dp))
-                .background(Color(0xFF22242B))
-                .border(1.dp, Color(0xFF343744), RoundedCornerShape(36.dp))
-                .padding(4.dp)
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant
+        )
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 0.dp
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PillNavItem(
-                    icon = Icons.Default.Home,
-                    label = "Home",
-                    isSelected = currentScreen == AppScreen.HOME || currentScreen == AppScreen.SCAN,
-                    onClick = { onSelectScreen(AppScreen.HOME) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                PillNavItem(
-                    icon = Icons.Default.Lightbulb,
-                    label = "News",
-                    isSelected = currentScreen == AppScreen.TIPS,
-                    onClick = { onSelectScreen(AppScreen.TIPS) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                PillNavItem(
-                    icon = Icons.Default.Info,
-                    label = "Products",
-                    isSelected = currentScreen == AppScreen.PRODUCTS,
-                    onClick = { onSelectScreen(AppScreen.PRODUCTS) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                PillNavItem(
-                    icon = Icons.Default.Person,
-                    label = "Profile",
-                    isSelected = currentScreen == AppScreen.SETTINGS,
-                    onClick = { onSelectScreen(AppScreen.SETTINGS) },
-                    modifier = Modifier.weight(1f)
+            TOP_LEVEL_NAV_ITEMS.forEach { item ->
+                val selected = isTopLevelSelected(item.screen, currentScreen)
+                NavigationBarItem(
+                    selected = selected,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectScreen(item.screen)
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = item.label
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    ),
+                    modifier = Modifier.testTag(item.testTag)
                 )
             }
-        }
-
-        // Circular Support Button (Matching Screenshot 1)
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF22242B))
-                .border(1.dp, Color(0xFF343744), CircleShape)
-                .clickable { onSelectScreen(AppScreen.HELP) }
-                .testTag("support_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.SupportAgent,
-                contentDescription = "Help and support",
-                tint = Color(0xFFB4B6FF),
-                modifier = Modifier.size(24.dp)
-            )
         }
     }
 }
 
-@Composable
-private fun PillNavItem(
-    icon: ImageVector,
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val bgColor = if (isSelected) Color(0xFF4A4D86) else Color.Transparent
-    val contentColor = if (isSelected) Color.White else Color(0xFFA8A8B8)
-
-    Box(
-        modifier = modifier
-            .height(52.dp)
-            .clip(RoundedCornerShape(26.dp))
-            .background(bgColor)
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentColor,
-                modifier = Modifier.size(19.dp)
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1
-            )
-        }
+private fun isTopLevelSelected(tab: AppScreen, currentScreen: AppScreen): Boolean {
+    return when (tab) {
+        AppScreen.HOME -> currentScreen == AppScreen.HOME || currentScreen == AppScreen.SCAN
+        AppScreen.TIPS -> currentScreen == AppScreen.TIPS
+        AppScreen.PRODUCTS -> currentScreen == AppScreen.PRODUCTS
+        AppScreen.SETTINGS -> currentScreen == AppScreen.SETTINGS
+        else -> currentScreen == tab
     }
 }

@@ -108,6 +108,38 @@ object VerifiedEclipseProtocol {
     }
 
     /**
+     * Builds JieLi RCSP command for ANC Depth (25..100%) and Wind-Noise Reduction flag.
+     * Sub-opcode: 0x02 (ANC Intensity + Wind Filter)
+     */
+    fun buildJieLiRcspAncTuningCommand(strengthPercent: Int, windNoiseReduction: Boolean): ByteArray {
+        val clampedStrength = strengthPercent.coerceIn(25, 100).toByte()
+        val windFlag: Byte = if (windNoiseReduction) 0x01 else 0x00
+        val payload = byteArrayOf(0x02, clampedStrength, windFlag)
+        val len = payload.size
+        val header = byteArrayOf(
+            0xFE.toByte(), 0xDC.toByte(), 0xBA.toByte(),
+            0x00,
+            0x07,
+            ((len shr 8) and 0xFF).toByte(),
+            (len and 0xFF).toByte()
+        )
+        val checksum = (header.fold(0) { acc, b -> acc xor (b.toInt() and 0xFF) } xor
+            payload.fold(0) { acc, b -> acc xor (b.toInt() and 0xFF) }).toByte()
+        return header + payload + byteArrayOf(checksum)
+    }
+
+    /**
+     * Builds Vendor framed ANC Depth + Wind-Noise Reduction command.
+     * Frame: [0xAA, 0x04, 0x02, strengthByte, windFlag, checksum]
+     */
+    fun buildVendorFramedAncTuningCommand(strengthPercent: Int, windNoiseReduction: Boolean): ByteArray {
+        val clampedStrength = strengthPercent.coerceIn(25, 100)
+        val windByte = if (windNoiseReduction) 1 else 0
+        val checksum = (0xAA xor 0x04 xor 0x02 xor clampedStrength xor windByte).toByte()
+        return byteArrayOf(0xAA.toByte(), 0x04, 0x02, clampedStrength.toByte(), windByte.toByte(), checksum)
+    }
+
+    /**
      * Parse listening mode from device telemetry notification.
      */
     fun parseListeningModeResponse(data: ByteArray?): ListeningMode? {

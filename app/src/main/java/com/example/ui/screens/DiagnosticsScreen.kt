@@ -2,31 +2,36 @@ package com.example.ui.screens
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -37,11 +42,12 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,21 +55,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.audio.AudioRouteInfo
+import com.example.bluetooth.ConnectionState
 import com.example.bluetooth.DiscoveredGattCharacteristic
 import com.example.bluetooth.DiscoveredGattService
+import com.example.domain.BatteryState
 import com.example.domain.ListeningMode
-import com.example.ui.theme.DarkAccentLight
-import com.example.ui.theme.DarkSuccess
+import com.example.domain.ProtocolCapabilities
+import com.example.ui.components.EclipseFilterBar
+import com.example.ui.components.EclipseFilterChip
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseSectionLabel
+import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseTopBar
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+
+private enum class LogFilter(val label: String) {
+    ALL("All"),
+    GATT("GATT"),
+    ERRORS("Errors")
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,309 +104,482 @@ fun DiagnosticsScreen(
     val routeInfo by viewModel.audioRouteMonitor.routeState.collectAsState()
     val listeningMode by viewModel.bluetoothRepository.currentListeningMode.collectAsState()
     val clipboardManager = LocalClipboardManager.current
+    val eclipseColors = LocalEclipseColors.current
+    val haptic = LocalHapticFeedback.current
 
-    LazyColumn(
+    var selectedFilter by remember { mutableStateOf(LogFilter.ALL) }
+
+    val filteredLogs by remember(logs, selectedFilter) {
+        derivedStateOf {
+            when (selectedFilter) {
+                LogFilter.ALL -> logs
+                LogFilter.GATT -> logs.filter { line ->
+                    line.contains("GATT", ignoreCase = true) ||
+                        line.contains("service", ignoreCase = true) ||
+                        line.contains("char", ignoreCase = true) ||
+                        line.contains("0x", ignoreCase = true) ||
+                        line.contains("uuid", ignoreCase = true)
+                }
+                LogFilter.ERRORS -> logs.filter { line ->
+                    line.contains("error", ignoreCase = true) ||
+                        line.contains("fail", ignoreCase = true) ||
+                        line.contains("reject", ignoreCase = true) ||
+                        line.contains("timeout", ignoreCase = true) ||
+                        line.contains("warn", ignoreCase = true)
+                }
+            }
+        }
+    }
+
+    val copyReportAction: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val report = buildString {
+            appendLine("=== RONIN ECLIPSE (R-7065) DIAGNOSTIC REPORT ===")
+            appendLine("OS: Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Device: ${connectionState.deviceName ?: "Unknown"} (${connectionState.deviceId ?: "None"})")
+            appendLine("Phase: ${connectionState.phase}")
+            appendLine("A2DP Media Audio: ${connectionState.isAudioConnected}")
+            appendLine("Reported Battery: L=${batteryState.left.valueOrNull()}%, R=${batteryState.right.valueOrNull()}%")
+            appendLine("Discovered Services: ${discoveredServices.size}")
+            discoveredServices.forEach { s ->
+                appendLine(" - Service: ${s.name} (${s.uuid})")
+                s.characteristics.forEach { c ->
+                    appendLine("   * Char: ${c.name} (${c.uuid}) [${c.propertiesText}] Val=${c.lastValueHex ?: "null"}")
+                }
+            }
+            appendLine("--- Event Logs ---")
+            logs.forEach { appendLine(it) }
+        }
+        clipboardManager.setText(AnnotatedString(report))
+        viewModel.showNotification("Diagnostic report copied to clipboard")
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF121314))
-            .padding(horizontal = 18.dp)
+            .background(MaterialTheme.colorScheme.background)
             .testTag("diagnostics_screen")
     ) {
-        // Top Bar
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        EclipseTopBar(
+            title = stringResource(R.string.title_diagnostics),
+            onBack = { viewModel.navigateTo(AppScreen.HOME) }
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = EclipseSpacing.ScreenHorizontal)
+        ) {
+            val isWide = maxWidth >= 600.dp
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.5f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)
+                    ) {
+                        DeviceIdentityCard(
+                            connectionState = connectionState,
+                            batteryState = batteryState,
+                            routeInfo = routeInfo,
+                            listeningMode = listeningMode
+                        )
+                        CommandTesterCard(
+                            onSelectMode = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectListeningMode(it)
+                            },
+                            onRefreshBattery = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.refreshBattery()
+                            },
+                            onQueryFirmware = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.queryFirmwareVersion()
+                            },
+                            borderWidth = eclipseColors.cardBorderWidth
+                        )
+                        DiscoveredGattCard(discoveredServices = discoveredServices)
+                        Spacer(modifier = Modifier.height(EclipseSpacing.BottomClearance))
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.5f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)
+                    ) {
+                        CapabilitiesClassificationCard(
+                            connectionState = connectionState,
+                            capabilities = capabilities
+                        )
+                        DiagnosticsLogSection(
+                            selectedFilter = selectedFilter,
+                            onSelectFilter = { selectedFilter = it },
+                            filteredLogs = filteredLogs,
+                            onCopyReport = copyReportAction,
+                            onClearLogs = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.clearDiagnosticsLogs()
+                            },
+                            borderWidth = eclipseColors.cardBorderWidth,
+                            consoleHeight = 300.dp
+                        )
+                        Spacer(modifier = Modifier.height(EclipseSpacing.BottomClearance))
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap),
+                    contentPadding = PaddingValues(bottom = EclipseSpacing.BottomClearance)
+                ) {
+                    item {
+                        DeviceIdentityCard(
+                            connectionState = connectionState,
+                            batteryState = batteryState,
+                            routeInfo = routeInfo,
+                            listeningMode = listeningMode
+                        )
+                    }
+                    item {
+                        CommandTesterCard(
+                            onSelectMode = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.selectListeningMode(it)
+                            },
+                            onRefreshBattery = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.refreshBattery()
+                            },
+                            onQueryFirmware = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.queryFirmwareVersion()
+                            },
+                            borderWidth = eclipseColors.cardBorderWidth
+                        )
+                    }
+                    item {
+                        DiscoveredGattCard(discoveredServices = discoveredServices)
+                    }
+                    item {
+                        CapabilitiesClassificationCard(
+                            connectionState = connectionState,
+                            capabilities = capabilities
+                        )
+                    }
+                    item {
+                        DiagnosticsLogSection(
+                            selectedFilter = selectedFilter,
+                            onSelectFilter = { selectedFilter = it },
+                            filteredLogs = filteredLogs,
+                            onCopyReport = copyReportAction,
+                            onClearLogs = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.clearDiagnosticsLogs()
+                            },
+                            borderWidth = eclipseColors.cardBorderWidth,
+                            consoleHeight = 250.dp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceIdentityCard(
+    connectionState: ConnectionState,
+    batteryState: BatteryState,
+    routeInfo: AudioRouteInfo,
+    listeningMode: ListeningMode?
+) {
+    EclipseMinimalCard {
+        EclipseSectionLabel(text = stringResource(R.string.diag_identity_title))
+        Spacer(modifier = Modifier.height(6.dp))
+        DiagnosticItem("Device Name", connectionState.deviceName ?: "Not Connected")
+        DiagnosticItem("Device Address", connectionState.deviceId?.let { maskAddress(it) } ?: "None", mono = true)
+        DiagnosticItem("Connection Phase", connectionState.phase.name, mono = true)
+        DiagnosticItem("Active Media Audio", if (connectionState.isAudioConnected) "A2DP Active" else "Inactive")
+        DiagnosticItem("Audio Route", routeInfo.currentRouteName)
+        DiagnosticItem("Reported ANC Mode", listeningMode?.displayName ?: "Standby")
+        DiagnosticItem(
+            "Battery Telemetry",
+            "L: ${batteryState.left.valueOrNull()?.let { "$it%" } ?: "N/A"}, R: ${batteryState.right.valueOrNull()?.let { "$it%" } ?: "N/A"}",
+            mono = true
+        )
+        DiagnosticItem("Case Telemetry", batteryState.case.valueOrNull()?.let { "$it%" } ?: "Unavailable (Lid closed)", mono = true)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CommandTesterCard(
+    onSelectMode: (ListeningMode) -> Unit,
+    onRefreshBattery: () -> Unit,
+    onQueryFirmware: () -> Unit,
+    borderWidth: Dp
+) {
+    EclipseMinimalCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.BugReport,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            EclipseSectionLabel(text = stringResource(R.string.diag_cmd_title))
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.diag_cmd_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            Button(
+                onClick = { onSelectMode(ListeningMode.ANC) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
             ) {
-                IconButton(
-                    onClick = { viewModel.navigateTo(AppScreen.HOME) },
+                Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("ANC ON", style = MaterialTheme.typography.labelMedium)
+            }
+
+            Button(
+                onClick = { onSelectMode(ListeningMode.NORMAL) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
+                Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("ANC OFF", style = MaterialTheme.typography.labelMedium)
+            }
+
+            Button(
+                onClick = { onSelectMode(ListeningMode.TRANSPARENCY) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                )
+            ) {
+                Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Ambient", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(EclipseSpacing.ChipGap))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            OutlinedButton(
+                onClick = onRefreshBattery,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Query Battery", style = MaterialTheme.typography.labelMedium)
+            }
+
+            OutlinedButton(
+                onClick = onQueryFirmware,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+            ) {
+                Text("Query Firmware", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveredGattCard(discoveredServices: List<DiscoveredGattService>) {
+    val eclipseColors = LocalEclipseColors.current
+    EclipseMinimalCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EclipseSectionLabel(
+                text = "DISCOVERED GATT SERVICES (${discoveredServices.size})",
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (discoveredServices.isNotEmpty()) "Inspected live" else "Waiting",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (discoveredServices.isNotEmpty()) MaterialTheme.colorScheme.tertiary else eclipseColors.warningAccent
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (discoveredServices.isEmpty()) {
+            Text(
+                text = "Connect to your Ronin Eclipse earbuds to inspect exposed GATT services, characteristic handles, and notifications.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                discoveredServices.forEach { service ->
+                    GattServiceCard(service = service)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapabilitiesClassificationCard(
+    connectionState: ConnectionState,
+    capabilities: ProtocolCapabilities
+) {
+    EclipseMinimalCard {
+        EclipseSectionLabel(text = "PROTOCOL CAPABILITY CLASSIFICATION")
+        Spacer(modifier = Modifier.height(6.dp))
+        CapabilityRow("Bluetooth Audio (A2DP)", isSupported = connectionState.isAudioConnected, note = "Verified standard Android audio path")
+        CapabilityRow("Battery Reporting (0x180F)", isSupported = capabilities.batteryLeft, note = "Standard Bluetooth SIG Battery service")
+        CapabilityRow("Hardware ANC / Mode Switching", isSupported = capabilities.listeningModes.isNotEmpty(), note = if (capabilities.listeningModes.isNotEmpty()) "GATT write channel active" else "Firmware control channel pending")
+        CapabilityRow("Hardware 10-Band EQ", isSupported = capabilities.hardwareEq, note = if (capabilities.hardwareEq) "Active" else "Saved locally on phone")
+        CapabilityRow("Touch Gesture Customization", isSupported = capabilities.touchMapping, note = if (capabilities.touchMapping) "Active" else "Saved locally in DataStore")
+        CapabilityRow("Hearing Assist (Phone Mic)", isSupported = true, note = "100% local phone DSP pipeline (No cloud)")
+        CapabilityRow("Relaxation Generator", isSupported = true, note = "100% local audio synthesizer")
+        CapabilityRow("Acoustic Cleaning Sweeps", isSupported = true, note = "100% local audio sweeps (15s)")
+        CapabilityRow("OTA Firmware Updates", isSupported = false, note = "Locked: Requires vendor private signing key")
+    }
+}
+
+@Composable
+private fun DiagnosticsLogSection(
+    selectedFilter: LogFilter,
+    onSelectFilter: (LogFilter) -> Unit,
+    filteredLogs: List<String>,
+    onCopyReport: () -> Unit,
+    onClearLogs: () -> Unit,
+    borderWidth: Dp,
+    consoleHeight: Dp
+) {
+    val eclipseColors = LocalEclipseColors.current
+
+    EclipseMinimalCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EclipseSectionLabel(
+                text = stringResource(R.string.diag_logs_title),
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)) {
+                OutlinedButton(
+                    onClick = onClearLogs,
+                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                    border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xFF222428))
-                        .size(42.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("diag_clear_logs_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
+                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.diag_clear_logs), style = MaterialTheme.typography.labelMedium)
                 }
-
-                Text(
-                    text = "Hardware Diagnostics",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-
-                Box(modifier = Modifier.size(42.dp))
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        // Connection & Identity Summary Card
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1E2024))
-                    .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Text("DEVICE IDENTITY & STATUS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8E9199), letterSpacing = 1.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    DiagnosticItem("Device Name", connectionState.deviceName ?: "Not Connected")
-                    DiagnosticItem("Device Address", connectionState.deviceId?.let { maskAddress(it) } ?: "None")
-                    DiagnosticItem("Connection Phase", connectionState.phase.name)
-                    DiagnosticItem("Active Media Audio", if (connectionState.isAudioConnected) "A2DP Active" else "Inactive")
-                    DiagnosticItem("Audio Route", routeInfo.currentRouteName)
-                    DiagnosticItem("Reported ANC Mode", listeningMode?.displayName ?: "Not verified / Standby")
-                    DiagnosticItem("Battery Telemetry", "L: ${batteryState.left.valueOrNull()?.let { "$it%" } ?: "N/A"}, R: ${batteryState.right.valueOrNull()?.let { "$it%" } ?: "N/A"}")
-                    DiagnosticItem("Case Telemetry", batteryState.case.valueOrNull()?.let { "$it%" } ?: "Unavailable (Lid closed or not in dock)")
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Hardware Command Verification Actions
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1E2024))
-                    .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(imageVector = Icons.Default.BugReport, contentDescription = null, tint = DarkAccentLight, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("HARDWARE COMMAND TEST PANEL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8E9199), letterSpacing = 1.sp)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        "Sends verified GATT packets directly to connected hardware and captures device telemetry confirmation:",
-                        fontSize = 11.sp,
-                        color = Color(0xFFB0B3BA)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.selectListeningMode(ListeningMode.ANC) },
-                            modifier = Modifier.weight(1f).height(38.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF32353E))
-                        ) {
-                            Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = DarkAccentLight)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("ANC ON", fontSize = 11.sp)
-                        }
-
-                        Button(
-                            onClick = { viewModel.selectListeningMode(ListeningMode.NORMAL) },
-                            modifier = Modifier.weight(1f).height(38.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF32353E))
-                        ) {
-                            Icon(imageVector = Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("ANC OFF", fontSize = 11.sp)
-                        }
-
-                        Button(
-                            onClick = { viewModel.selectListeningMode(ListeningMode.TRANSPARENCY) },
-                            modifier = Modifier.weight(1f).height(38.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF32353E))
-                        ) {
-                            Icon(imageVector = Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(14.dp), tint = DarkAccentLight)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ambient", fontSize = 11.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { viewModel.refreshBattery() },
-                            modifier = Modifier.weight(1f).height(36.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Query Battery (0x2A19)", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { viewModel.queryFirmwareVersion() },
-                            modifier = Modifier.weight(1f).height(36.dp)
-                        ) {
-                            Text("Query Firmware", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Discovered GATT Services & Characteristics Inspector Tree
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1E2024))
-                    .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "DISCOVERED GATT SERVICES (${discoveredServices.size})",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF8E9199),
-                            letterSpacing = 1.sp
-                        )
-                        Text(
-                            text = if (discoveredServices.isNotEmpty()) "Inspected live" else "Waiting for connection",
-                            fontSize = 11.sp,
-                            color = if (discoveredServices.isNotEmpty()) DarkSuccess else Color(0xFFF1C46A)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (discoveredServices.isEmpty()) {
-                        Text(
-                            text = "Connect to your Ronin Eclipse earbuds to inspect all exposed GATT services, characteristic handles, write permissions, and notifications.",
-                            fontSize = 11.sp,
-                            color = Color(0xFF8E9199)
-                        )
-                    } else {
-                        discoveredServices.forEach { service ->
-                            GattServiceCard(service = service)
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Protocol Capabilities Matrix Card
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF1E2024))
-                    .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Text("PROTOCOL CAPABILITY CLASSIFICATION", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8E9199), letterSpacing = 1.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    CapabilityRow("Bluetooth Audio (A2DP)", isSupported = connectionState.isAudioConnected, note = "Verified standard Android audio path")
-                    CapabilityRow("Battery Reporting (0x180F)", isSupported = capabilities.batteryLeft, note = "Standard Bluetooth SIG Battery service")
-                    CapabilityRow("Hardware ANC / Mode Switching", isSupported = capabilities.listeningModes.isNotEmpty(), note = if (capabilities.listeningModes.isNotEmpty()) "GATT write channel active" else "Firmware control channel pending")
-                    CapabilityRow("Hardware 10-Band EQ", isSupported = capabilities.hardwareEq, note = if (capabilities.hardwareEq) "Active" else "Saved locally on phone")
-                    CapabilityRow("Touch Gesture Customization", isSupported = capabilities.touchMapping, note = if (capabilities.touchMapping) "Active" else "Saved locally in DataStore")
-                    CapabilityRow("Hearing Assist (Phone Mic)", isSupported = true, note = "100% local phone DSP pipeline (No cloud)")
-                    CapabilityRow("Relaxation Generator", isSupported = true, note = "100% local audio synthesizer")
-                    CapabilityRow("Acoustic Cleaning Sweeps", isSupported = true, note = "100% local audio sweeps (15s)")
-                    CapabilityRow("OTA Firmware Updates", isSupported = false, note = "Locked: Requires vendor private signing key")
-                }
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        // Live Diagnostic Event Logs
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "BLUETOOTH & COMMAND LOGS",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF8E9199),
-                    letterSpacing = 1.sp
-                )
                 Button(
-                    onClick = {
-                        val report = buildString {
-                            appendLine("=== RONIN ECLIPSE (R-7065) DIAGNOSTIC REPORT ===")
-                            appendLine("OS: Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-                            appendLine("Device: ${connectionState.deviceName ?: "Unknown"} (${connectionState.deviceId ?: "None"})")
-                            appendLine("Phase: ${connectionState.phase}")
-                            appendLine("A2DP Media Audio: ${connectionState.isAudioConnected}")
-                            appendLine("Reported Battery: L=${batteryState.left.valueOrNull()}%, R=${batteryState.right.valueOrNull()}%")
-                            appendLine("Discovered Services: ${discoveredServices.size}")
-                            discoveredServices.forEach { s ->
-                                appendLine(" - Service: ${s.name} (${s.uuid})")
-                                s.characteristics.forEach { c ->
-                                    appendLine("   * Char: ${c.name} (${c.uuid}) [${c.propertiesText}] Val=${c.lastValueHex ?: "null"}")
-                                }
-                            }
-                            appendLine("--- Event Logs ---")
-                            logs.forEach { appendLine(it) }
-                        }
-                        clipboardManager.setText(AnnotatedString(report))
-                        viewModel.showNotification("Diagnostic report copied to clipboard")
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26282E)),
-                    contentPadding = ButtonDefaults.TextButtonContentPadding,
-                    modifier = Modifier.height(34.dp)
+                    onClick = onCopyReport,
+                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = DarkAccentLight)
+                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy Report", fontSize = 11.sp, color = DarkAccentLight)
+                    Text("Copy Report", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0D0E10))
-                    .border(1.dp, Color(0xFF222428), RoundedCornerShape(12.dp))
-                    .padding(10.dp)
-            ) {
-                LazyColumn {
-                    items(logs) { log ->
+        Spacer(modifier = Modifier.height(EclipseSpacing.ElementGap))
+
+        EclipseFilterBar(scrollable = false) {
+            LogFilter.entries.forEach { filter ->
+                EclipseFilterChip(
+                    label = filter.label,
+                    selected = selectedFilter == filter,
+                    onClick = { onSelectFilter(filter) },
+                    showCheckWhenSelected = true,
+                    testTag = "diag_filter_${filter.name.lowercase()}"
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(EclipseSpacing.ElementGap))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(consoleHeight)
+                .clip(RoundedCornerShape(EclipseSpacing.ControlRadius))
+                .background(eclipseColors.codeSurface)
+                .padding(12.dp),
+            contentAlignment = if (filteredLogs.isEmpty()) Alignment.Center else Alignment.TopStart
+        ) {
+            if (filteredLogs.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.diag_empty_logs),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = eclipseColors.onCodeSurface.copy(alpha = 0.7f)
+                )
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(filteredLogs) { log ->
                         Text(
                             text = log,
-                            color = Color(0xFFB0B3BA),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
+                            color = eclipseColors.onCodeSurface,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             modifier = Modifier.padding(vertical = 2.dp)
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(30.dp))
         }
     }
 }
@@ -393,9 +591,10 @@ private fun GattServiceCard(service: DiscoveredGattService) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF26282E))
-            .clickable { isExpanded = !isExpanded }
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(role = Role.Button) { isExpanded = !isExpanded }
             .padding(10.dp)
     ) {
         Column {
@@ -405,14 +604,22 @@ private fun GattServiceCard(service: DiscoveredGattService) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = service.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text(text = service.uuid, fontSize = 10.sp, color = Color(0xFF9EA0A6), fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = service.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = service.uuid,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = Color(0xFFB0B3BA),
-                    modifier = Modifier.size(18.dp)
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
@@ -434,7 +641,7 @@ private fun GattCharacteristicItem(char: DiscoveredGattCharacteristic) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF1B1C1E))
+            .background(MaterialTheme.colorScheme.surface)
             .padding(8.dp)
     ) {
         Column {
@@ -443,18 +650,30 @@ private fun GattCharacteristicItem(char: DiscoveredGattCharacteristic) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = char.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE5EAF0))
-                Text(text = "[${char.propertiesText}]", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = DarkAccentLight)
+                Text(
+                    text = char.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "[${char.propertiesText}]",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
-            Text(text = char.uuid, fontSize = 9.sp, color = Color(0xFF8E9199), fontFamily = FontFamily.Monospace)
+            Text(
+                text = char.uuid,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             if (char.lastValueHex != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Hex: ${char.lastValueHex} ${if (!char.lastValueAscii.isNullOrBlank()) "(\"${char.lastValueAscii}\")" else ""}",
-                    fontSize = 10.sp,
-                    color = DarkSuccess,
-                    fontFamily = FontFamily.Monospace
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = MaterialTheme.colorScheme.tertiary
                 )
             }
         }
@@ -462,44 +681,70 @@ private fun GattCharacteristicItem(char: DiscoveredGattCharacteristic) {
 }
 
 @Composable
-private fun DiagnosticItem(label: String, value: String) {
+private fun DiagnosticItem(label: String, value: String, mono: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontSize = 12.sp, color = Color(0xFF8E9199))
-        Text(text = value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF3F3F0))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = value,
+            style = if (mono) {
+                MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+            },
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
 @Composable
 private fun CapabilityRow(name: String, isSupported: Boolean, note: String) {
+    val eclipseColors = LocalEclipseColors.current
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = name, fontSize = 12.sp, color = Color(0xFFD1D5DB), fontWeight = FontWeight.Medium)
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = if (isSupported) Icons.Default.CheckCircle else Icons.Default.Warning,
                     contentDescription = null,
-                    tint = if (isSupported) DarkSuccess else Color(0xFFF1C46A),
-                    modifier = Modifier.size(13.dp)
+                    tint = if (isSupported) MaterialTheme.colorScheme.tertiary else eclipseColors.warningAccent,
+                    modifier = Modifier.size(14.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = if (isSupported) "Supported" else "Conditional / Local",
-                    color = if (isSupported) DarkSuccess else Color(0xFFF1C46A),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                    color = if (isSupported) MaterialTheme.colorScheme.tertiary else eclipseColors.warningAccent,
+                    style = MaterialTheme.typography.labelSmall
                 )
             }
         }
-        Text(text = note, fontSize = 10.sp, color = Color(0xFF8E9199))
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

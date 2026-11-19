@@ -1,17 +1,25 @@
 package com.example.ui.screens
 
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import com.example.ui.theme.AppThemeOption
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,308 +28,1068 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Brightness2
+import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.DarkAccentLight
-import com.example.ui.theme.DarkError
-import com.example.ui.theme.DarkSuccess
+import com.example.R
+import com.example.domain.BatteryState
+import com.example.domain.ListeningMode
+import com.example.domain.ReportedValue
+import com.example.ui.components.EarbudBatteryRow
+import com.example.ui.components.EclipseFilterBar
+import com.example.ui.components.EclipseFilterChip
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseScreenScaffold
+import com.example.ui.components.EclipseSearchField
+import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EqMiniSparkline
+import com.example.ui.components.ListeningModeSelector
+import com.example.ui.components.eclipseOutlinedTextFieldColors
+import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.EarbudFinish
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
+private enum class SettingsCategoryFilter(val label: String) {
+    ALL("All"),
+    THEME("Theme"),
+    AUDIO("Audio"),
+    DEVICE("Device")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
     val lowBattThreshold by viewModel.settingsRepository.lowBatteryWarningThreshold.collectAsState(initial = 20)
+    val activeTheme by viewModel.activeTheme.collectAsState()
+    val appearanceMode by viewModel.appearanceMode.collectAsState()
+    val amoledDarkEnabled by viewModel.amoledDarkEnabled.collectAsState()
+    val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsState()
+    val highContrastEnabled by viewModel.highContrastEnabled.collectAsState()
+    val darkScheduleEnabled by viewModel.darkScheduleEnabled.collectAsState()
+    val darkScheduleStartHour by viewModel.darkScheduleStartHour.collectAsState()
+    val darkScheduleEndHour by viewModel.darkScheduleEndHour.collectAsState()
+    val earbudFinish by viewModel.earbudFinish.collectAsState()
+    val activeEqProfile by viewModel.activeEqProfile.collectAsState()
+    val eqImportError by viewModel.eqImportError.collectAsState()
+    val eclipseColors = LocalEclipseColors.current
+
     var showClearDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var importInputText by remember { mutableStateOf("") }
+    var previewListeningMode by remember { mutableStateOf(ListeningMode.ANC) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedFilter by rememberSaveable { mutableStateOf(SettingsCategoryFilter.ALL) }
     val clipboardManager = LocalClipboardManager.current
-    val scrollState = rememberScrollState()
+    val haptic = LocalHapticFeedback.current
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF121314))
-            .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp)
-            .testTag("settings_screen")
+    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val q = searchQuery.trim()
+    val matchesSection: (SettingsCategoryFilter, String) -> Boolean = { cat, keywords ->
+        val catMatch = selectedFilter == SettingsCategoryFilter.ALL || selectedFilter == cat
+        val qMatch = q.isEmpty() || keywords.contains(q, ignoreCase = true)
+        catMatch && qMatch
+    }
+
+    val showPreviewCard = matchesSection(SettingsCategoryFilter.THEME, "live theme preview light dark amoled contrast schedule mode")
+    val showAppearanceCard = matchesSection(SettingsCategoryFilter.THEME, "appearance system light dark amoled pure black dynamic color high contrast accessibility schedule evening night")
+    val showFinishCard = matchesSection(SettingsCategoryFilter.DEVICE, "hardware colorway finish titanium gold obsidian artwork earbuds")
+    val showPaletteCard = matchesSection(SettingsCategoryFilter.THEME, "visual palette obsidian cyberpunk studio gold colors theme")
+    val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent")
+    val showEqPortabilityCard = matchesSection(SettingsCategoryFilter.AUDIO, "eq equalizer 10-band json export import backup presets audio")
+    val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start tour help manual guide")
+    val showClearButton = matchesSection(SettingsCategoryFilter.DEVICE, "clear local data reset delete preferences")
+
+    EclipseScreenScaffold(
+        title = stringResource(R.string.title_settings),
+        modifier = modifier.testTag("settings_screen")
     ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { viewModel.navigateTo(AppScreen.HOME) },
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xFF222428))
-                    .size(42.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White
-                )
-            }
+        EclipseSearchField(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = stringResource(R.string.settings_search_hint),
+            testTag = "settings_search_field",
+            clearTestTag = "settings_clear_search_button"
+        )
 
-            Text(
-                text = "App Settings",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-
-            Box(modifier = Modifier.size(42.dp))
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Battery Threshold Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1E2024))
-                .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                .padding(16.dp)
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Low Battery Warning Alert", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("$lowBattThreshold%", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = DarkAccentLight)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Show on-screen warning when earbud battery drops below this level", fontSize = 11.sp, color = Color(0xFF8E9199))
-                Spacer(modifier = Modifier.height(8.dp))
-                Slider(
-                    value = lowBattThreshold.toFloat(),
-                    onValueChange = {
-                        val intVal = it.toInt()
-                        // update threshold
-                    },
-                    valueRange = 10f..40f,
-                    colors = SliderDefaults.colors(thumbColor = DarkAccentLight, activeTrackColor = Color(0xFF5D5FEF))
+        EclipseFilterBar(scrollable = true) {
+            SettingsCategoryFilter.entries.forEach { cat ->
+                EclipseFilterChip(
+                    label = cat.label,
+                    selected = selectedFilter == cat,
+                    onClick = { selectedFilter = cat },
+                    showCheckWhenSelected = true,
+                    testTag = "settings_filter_${cat.name.lowercase()}"
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 600.dp
 
-        // Visual Theme Selector Card
-        val activeTheme by viewModel.activeTheme.collectAsState()
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1E2024))
-                .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                .padding(16.dp)
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Default.Palette, contentDescription = null, tint = DarkAccentLight, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Visual Palette & Theme", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Select your preferred visual style across all screens", fontSize = 11.sp, color = Color(0xFF8E9199))
-                Spacer(modifier = Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)) {
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (themeOption in AppThemeOption.values()) {
-                        val isSelected = themeOption == activeTheme
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (isSelected) Color(0xFF2A2D38) else Color(0xFF16181D))
-                                .border(
-                                    1.dp,
-                                    if (isSelected) DarkAccentLight else Color(0xFF2C2F36),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .clickable { viewModel.setTheme(themeOption) }
-                                .padding(12.dp)
-                        ) {
+            val appearanceCard: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (showPreviewCard) {
+                    // Live Theme Preview Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                            .testTag("live_theme_preview_card")
+                    ) {
+                        Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text(
-                                        text = themeOption.displayName,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else Color(0xFFD1D5DB)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Preview,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = themeOption.description,
-                                        fontSize = 10.sp,
-                                        color = Color(0xFF8E9199)
+                                        text = stringResource(R.string.settings_preview_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                if (isSelected) {
+                                    val modeLabel = buildString {
+                                        append(if (eclipseColors.isAmoled) "AMOLED" else if (eclipseColors.isDark) "Dark" else "Light")
+                                        if (darkScheduleEnabled) append(" • Auto")
+                                        if (eclipseColors.isHighContrast) append(" • HC")
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(DarkAccentLight)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = modeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_preview_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                EarbudBatteryRow(
+                                    batteryState = BatteryState(
+                                        left = ReportedValue.Available(92, reportedAtEpochMillis = 0L),
+                                        right = ReportedValue.Available(88, reportedAtEpochMillis = 0L),
+                                        case = ReportedValue.Available(64, reportedAtEpochMillis = 0L)
+                                    ),
+                                    lowBatteryThreshold = lowBattThreshold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                EqMiniSparkline(
+                                    bands = activeEqProfile.bands,
+                                    lineColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(width = 52.dp, height = 24.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            ListeningModeSelector(
+                                activeMode = previewListeningMode,
+                                pendingMode = null,
+                                onSelectMode = { previewListeningMode = it }
+                            )
+                        }
+                    }
+                    }
+
+                    if (showAppearanceCard) {
+                    // Appearance Mode + AMOLED + Dynamic Color Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Contrast,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_appearance_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_appearance_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            EclipseFilterBar(scrollable = false) {
+                                EclipseFilterChip(
+                                    label = "System",
+                                    leadingIcon = Icons.Default.BrightnessAuto,
+                                    selected = appearanceMode == AppearanceMode.SYSTEM,
+                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.SYSTEM) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "appearance_mode_system"
+                                )
+                                EclipseFilterChip(
+                                    label = "Light",
+                                    leadingIcon = Icons.Default.LightMode,
+                                    selected = appearanceMode == AppearanceMode.LIGHT,
+                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.LIGHT) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "appearance_mode_light"
+                                )
+                                EclipseFilterChip(
+                                    label = "Dark",
+                                    leadingIcon = Icons.Default.DarkMode,
+                                    selected = appearanceMode == AppearanceMode.DARK,
+                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.DARK) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "appearance_mode_dark"
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // AMOLED Pure Black Toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Brightness2,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.settings_amoled_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_amoled_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = amoledDarkEnabled,
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setAmoledDarkEnabled(it)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                    ),
+                                    modifier = Modifier.testTag("amoled_dark_switch")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Material You Dynamic Color Toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.settings_dynamic_color_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (supportsDynamicColor) R.string.settings_dynamic_color_subtitle
+                                                else R.string.settings_dynamic_color_unsupported
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = dynamicColorEnabled && supportsDynamicColor,
+                                    enabled = supportsDynamicColor,
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setDynamicColorEnabled(it)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                    ),
+                                    modifier = Modifier.testTag("dynamic_color_switch")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // High-Contrast Accessibility Toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Contrast,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.settings_high_contrast_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_high_contrast_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = highContrastEnabled,
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setHighContrastEnabled(it)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                    ),
+                                    modifier = Modifier.testTag("high_contrast_switch")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Scheduled Evening Dark Mode Toggle & Hours
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.settings_schedule_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_schedule_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = darkScheduleEnabled,
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setDarkScheduleEnabled(it)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                        checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                    ),
+                                    modifier = Modifier.testTag("dark_schedule_switch")
+                                )
+                            }
+
+                            if (darkScheduleEnabled) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                        .padding(12.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Evening window: %02d:00 → %02d:00".format(darkScheduleStartHour, darkScheduleEndHour),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        EclipseFilterBar(scrollable = false) {
+                                            listOf(
+                                                "Sunset (19–07)" to (19 to 7),
+                                                "Evening (20–07)" to (20 to 7),
+                                                "Late (22–06)" to (22 to 6)
+                                            ).forEach { (label, pair) ->
+                                                val isSel = darkScheduleStartHour == pair.first && darkScheduleEndHour == pair.second
+                                                EclipseFilterChip(
+                                                    label = label,
+                                                    selected = isSel,
+                                                    onClick = { viewModel.setDarkScheduleHours(pair.first, pair.second) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+
+                    if (showFinishCard) {
+                    // Earbuds Hardware Colorway Selector Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Headphones,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_finish_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_finish_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                EarbudFinish.entries.forEach { finishOption ->
+                                    val isSel = finishOption == earbudFinish
+                                    val borderCol by animateColorAsState(
+                                        targetValue = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        label = "finish_border"
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                                else MaterialTheme.colorScheme.background
+                                            )
+                                            .border(if (isSel) 1.5.dp else 1.dp, borderCol, RoundedCornerShape(12.dp))
+                                            .clickable(role = Role.RadioButton) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.setEarbudFinish(finishOption)
+                                            }
+                                            .padding(12.dp)
+                                            .testTag("earbud_finish_${finishOption.name.lowercase()}"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = finishOption.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = finishOption.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (isSel) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+
+            val preferencesCard: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (showPaletteCard) {
+                    // Visual Palette Selector Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_palette_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_palette_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                for (themeOption in AppThemeOption.values()) {
+                                    val isSelected = themeOption == activeTheme && !dynamicColorEnabled
+                                    val borderColor by animateColorAsState(
+                                        targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        label = "palette_border"
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 56.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                                else MaterialTheme.colorScheme.background
+                                            )
+                                            .border(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = borderColor,
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable(role = Role.RadioButton) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (dynamicColorEnabled) {
+                                                    viewModel.setDynamicColorEnabled(false)
+                                                }
+                                                viewModel.setTheme(themeOption)
+                                            }
+                                            .padding(12.dp)
+                                            .testTag("theme_option_${themeOption.name.lowercase()}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .clip(CircleShape)
+                                                            .background(themeOption.lightPreviewColor)
+                                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .clip(CircleShape)
+                                                            .background(themeOption.darkPreviewColor)
+                                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(14.dp)
+                                                            .clip(CircleShape)
+                                                            .background(themeOption.primaryPreviewColor)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column {
+                                                    Text(
+                                                        text = themeOption.displayName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = themeOption.description,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            if (isSelected) {
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+
+                    if (showBatteryCard) {
+                    // Battery Threshold Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_battery_alert_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "$lowBattThreshold%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_battery_alert_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Slider(
+                                value = lowBattThreshold.toFloat(),
+                                onValueChange = { newValue ->
+                                    viewModel.setLowBatteryThreshold(newValue.toInt())
+                                },
+                                valueRange = 10f..40f,
+                                steps = 5,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("low_battery_threshold_slider")
+                            )
+                        }
+                    }
+                    }
+
+                    if (showEqPortabilityCard) {
+                    // 10-Band EQ Profile Portability Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.GraphicEq,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_eq_portability_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.settings_eq_portability_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val json = viewModel.exportCustomProfilesJson()
+                                        clipboardManager.setText(AnnotatedString(json))
+                                        viewModel.showNotification("EQ profiles JSON copied to clipboard")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Export JSON",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { showImportDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.primary
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Import JSON",
+                                        style = MaterialTheme.typography.labelLarge
                                     )
                                 }
                             }
                         }
                     }
+                    }
+
+                    if (showPrivacyCard) {
+                    // Privacy Policy & Permissions Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .padding(16.dp)
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_privacy_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_privacy_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.replayQuickStart()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("replay_quick_start_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Replay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_replay_tour),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.navigateTo(AppScreen.HELP)
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_help_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_open_help),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            val hasLeftCards = showPreviewCard || showAppearanceCard || showFinishCard
+            val hasRightCards = showPaletteCard || showBatteryCard || showEqPortabilityCard || showPrivacyCard
 
-        // 10-Band EQ Profile Portability Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1E2024))
-                .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                .padding(16.dp)
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Default.GraphicEq, contentDescription = null, tint = DarkAccentLight, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("10-Band EQ Portability", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            if (!hasLeftCards && !hasRightCards && !showClearButton) {
+                EclipseMinimalCard(modifier = Modifier.testTag("settings_empty_search_card")) {
+                    Text(
+                        text = stringResource(R.string.search_empty_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            searchQuery = ""
+                            selectedFilter = SettingsCategoryFilter.ALL
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_reset_filters_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_reset_filters), style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("Export your custom 10-band presets to JSON or import tuning curves.", fontSize = 11.sp, color = Color(0xFF8E9199))
-                Spacer(modifier = Modifier.height(12.dp))
+            } else if (isWide && hasLeftCards && hasRightCards) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Button(
-                        onClick = {
-                            val json = viewModel.exportCustomProfilesJson()
-                            clipboardManager.setText(AnnotatedString(json))
-                            viewModel.showNotification("EQ profiles JSON copied to clipboard")
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E3240))
-                    ) {
-                        Text("Export JSON", fontSize = 12.sp, color = DarkAccentLight, fontWeight = FontWeight.Bold)
-                    }
+                    Box(modifier = Modifier.weight(1f)) { appearanceCard() }
+                    Box(modifier = Modifier.weight(1f)) { preferencesCard() }
+                }
+            } else {
+                if (hasLeftCards) appearanceCard()
+                if (hasRightCards) preferencesCard()
+            }
 
-                    Button(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E3240))
-                    ) {
-                        Text("Import JSON", fontSize = 12.sp, color = DarkAccentLight, fontWeight = FontWeight.Bold)
-                    }
+            if (showClearButton) {
+                // Clear Local Data Button
+                Button(
+                    onClick = { showClearDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .testTag("clear_local_data_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_clear_data),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Privacy Policy & Permissions Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF1E2024))
-                .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-                .padding(16.dp)
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(imageVector = Icons.Default.Security, contentDescription = null, tint = DarkSuccess, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("Offline Privacy & Permissions", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "• Zero internet permission requested in AndroidManifest\n• All EQ presets and gesture preferences are stored purely in on-device DataStore\n• Microphone access is gated strictly behind explicit user session start for Hearing Assist\n• Independent companion app, not affiliated with or endorsed by Ronin",
-                    fontSize = 11.sp,
-                    color = Color(0xFFB0B3BA),
-                    lineHeight = 17.sp
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Clear Local Data Button
-        Button(
-            onClick = { showClearDialog = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .testTag("clear_local_data_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2022))
-        ) {
-            Icon(imageVector = Icons.Default.DeleteSweep, contentDescription = null, tint = DarkError, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Clear Local App Preferences", color = DarkError, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        }
-
-        Spacer(modifier = Modifier.height(30.dp))
+    }
     }
 
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear Local Data?", color = Color.White) },
+            title = {
+                Text(
+                    text = "Clear Local Data?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
                 Text(
-                    "This will reset all locally stored EQ profiles, touch preferences, and device aliases on this phone. It does not alter your physical earbuds.",
-                    color = Color(0xFFB0B3BA),
-                    fontSize = 13.sp
+                    text = "This will reset all locally stored EQ profiles, touch preferences, appearance settings, and device aliases on this phone. It does not alter your physical earbuds.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
@@ -330,39 +1098,77 @@ fun SettingsScreen(
                         showClearDialog = false
                         viewModel.clearLocalData()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkError)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
                 ) {
                     Text("Clear")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) {
-                    Text("Cancel", color = Color(0xFFB0B3BA))
+                TextButton(
+                    onClick = { showClearDialog = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                ) {
+                    Text("Cancel")
                 }
             },
-            containerColor = Color(0xFF1E2024)
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 
     if (showImportDialog) {
         AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Import 10-Band EQ JSON", color = Color.White) },
+            onDismissRequest = {
+                showImportDialog = false
+                viewModel.clearEqImportError()
+            },
+            title = {
+                Text(
+                    text = "Import 10-Band EQ JSON",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
             text = {
                 Column {
                     Text(
-                        "Paste a valid 10-band EQ JSON profile array below to add to your custom profiles:",
-                        color = Color(0xFFB0B3BA),
-                        fontSize = 12.sp
+                        text = "Paste a valid 10-band EQ JSON profile array below to add to your custom profiles:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = importInputText,
-                        onValueChange = { importInputText = it },
+                        onValueChange = {
+                            importInputText = it
+                            if (eqImportError != null) viewModel.clearEqImportError()
+                        },
+                        isError = eqImportError != null,
+                        supportingText = eqImportError?.let { err ->
+                            {
+                                Text(
+                                    text = err,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("settings_eq_import_error")
+                                )
+                            }
+                        },
+                        colors = eclipseOutlinedTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(130.dp),
-                        placeholder = { Text("[{\"name\": \"My Preset\", \"bands\": [...]}]", color = Color(0xFF6B7280), fontSize = 11.sp) }
+                            .heightIn(min = 120.dp)
+                            .testTag("settings_eq_import_input"),
+                        placeholder = {
+                            Text(
+                                text = "[{\"name\": \"My Preset\", \"bands\": [...]}]",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     )
                 }
             },
@@ -375,17 +1181,28 @@ fun SettingsScreen(
                             importInputText = ""
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5D5FEF))
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    )
                 ) {
                     Text("Import")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cancel", color = Color(0xFFB0B3BA))
+                TextButton(
+                    onClick = {
+                        showImportDialog = false
+                        viewModel.clearEqImportError()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                ) {
+                    Text("Cancel")
                 }
             },
-            containerColor = Color(0xFF1E2024)
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

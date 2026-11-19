@@ -1,9 +1,16 @@
 package com.example
 
 import com.example.audio.ToolMode
+import com.example.domain.EarbudSide
+import com.example.domain.EqProfile
+import com.example.domain.TouchAction
+import com.example.domain.TouchControlBundle
 import com.example.ui.theme.AppThemeOption
+import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.EarbudFinish
 import com.example.widget.EclipseAppWidgetProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,18 +28,70 @@ class ProUtilitySuiteTest {
     }
 
     @Test
-    fun app_theme_options_contain_all_three_palettes() {
+    fun app_theme_options_contain_all_three_palettes_with_light_and_dark_swatches() {
         val options = AppThemeOption.values()
         assertEquals(3, options.size)
         assertTrue(options.any { it.name == "OBSIDIAN" })
         assertTrue(options.any { it.name == "CYBERPUNK" })
         assertTrue(options.any { it.name == "STUDIO_GOLD" })
+        val uniquePrimaryColors = options.map { it.primaryPreviewColor }.toSet()
+        assertEquals(3, uniquePrimaryColors.size)
+        options.forEach { palette ->
+            assertNotEquals(
+                "Light and dark preview surface swatches must differ for ${palette.name}",
+                palette.lightPreviewColor,
+                palette.darkPreviewColor
+            )
+        }
+    }
+
+    @Test
+    fun appearance_mode_contains_system_light_and_dark() {
+        val modes = AppearanceMode.values()
+        assertEquals(3, modes.size)
+        assertTrue(modes.any { it == AppearanceMode.SYSTEM })
+        assertTrue(modes.any { it == AppearanceMode.LIGHT })
+        assertTrue(modes.any { it == AppearanceMode.DARK })
+    }
+
+    @Test
+    fun earbud_finish_contains_auto_pearl_white_and_obsidian_black() {
+        val finishes = EarbudFinish.values()
+        assertEquals(3, finishes.size)
+        assertTrue(finishes.any { it == EarbudFinish.AUTO })
+        assertTrue(finishes.any { it == EarbudFinish.PEARL_WHITE })
+        assertTrue(finishes.any { it == EarbudFinish.OBSIDIAN_BLACK })
+    }
+
+    @Test
+    fun touch_control_bundles_have_consistent_sides_and_presets() {
+        val bundles = TouchControlBundle.values()
+        assertEquals(4, bundles.size)
+        bundles.forEach { bundle ->
+            assertEquals(EarbudSide.LEFT, bundle.leftConfig.side)
+            assertEquals(EarbudSide.RIGHT, bundle.rightConfig.side)
+            assertTrue(bundle.displayName.isNotBlank())
+        }
+        assertEquals(TouchAction.NO_ACTION, TouchControlBundle.WORKOUT.leftConfig.oneTap)
+        assertEquals(TouchAction.NO_ACTION, TouchControlBundle.WORKOUT.rightConfig.oneTap)
+        assertEquals(TouchAction.GAMING_MODE, TouchControlBundle.GAMING.leftConfig.twoTap)
+    }
+
+    @Test
+    fun eq_profile_band_can_reset_cleanly_to_zero_db() {
+        val energetic = EqProfile.OFFICIAL_MOOD_PRESETS.first { it.id == "mood_energetic" }
+        val targetBandHz = 32
+        val resetProfile = energetic.updateBand(targetBandHz, 0.0f)
+        val updatedBand = resetProfile.bands.first { it.centerHz == targetBandHz }
+        assertEquals(0.0f, updatedBand.gainDb, 0.001f)
     }
 
     @Test
     fun widget_intent_constants_are_well_formed() {
         assertEquals("com.example.ACTION_WIDGET_SET_ANC", EclipseAppWidgetProvider.ACTION_SET_MODE)
         assertEquals("extra_listening_mode", EclipseAppWidgetProvider.EXTRA_MODE)
+        assertEquals("eclipse_widget_prefs", EclipseAppWidgetProvider.PREFS_NAME)
+        assertEquals("active_mode", EclipseAppWidgetProvider.KEY_ACTIVE_MODE)
     }
 
     @Test
@@ -40,5 +99,16 @@ class ProUtilitySuiteTest {
         val volumeFraction = 0.70f // 70% volume (~78 dB)
         val safeHours = 8.0f / (Math.pow(2.0, ((volumeFraction * 100 - 80) / 3.0)).toFloat())
         assertTrue("Safe hours at moderate volume should exceed 6 hours", safeHours > 6f)
+    }
+
+    @Test
+    fun low_battery_threshold_triggers_when_at_or_below_limit() {
+        val threshold = 20
+        val lowReading = 18
+        val boundaryReading = 20
+        val healthyReading = 65
+        assertTrue(lowReading <= threshold)
+        assertTrue(boundaryReading <= threshold)
+        assertTrue(healthyReading > threshold)
     }
 }

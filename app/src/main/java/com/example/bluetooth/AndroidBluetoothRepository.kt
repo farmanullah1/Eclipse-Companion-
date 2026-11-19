@@ -70,8 +70,12 @@ class AndroidBluetoothRepository(
     private val _discoveredServices = MutableStateFlow<List<DiscoveredGattService>>(emptyList())
     override val discoveredServices: StateFlow<List<DiscoveredGattService>> = _discoveredServices.asStateFlow()
 
+    private val _signalRssiDbm = MutableStateFlow<Int?>(null)
+    override val signalRssiDbm: StateFlow<Int?> = _signalRssiDbm.asStateFlow()
+
     private var activeGatt: BluetoothGatt? = null
     private var scanJob: Job? = null
+    private var connectTimeoutJob: Job? = null
     private var scanCallback: ScanCallback? = null
     private val queue = GattOperationQueue()
 
@@ -195,9 +199,12 @@ class AndroidBluetoothRepository(
                 delay(timeoutMillis)
                 stopScan()
             }
+        } catch (se: SecurityException) {
+            logDiagnostic("SecurityException in startScan: ${se.message}")
+            _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Bluetooth scan permission denied") }
         } catch (e: Exception) {
             logDiagnostic("Exception in startScan: ${e.message}")
-            _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Scan error: ${e.localizedMessage}") }
+            _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Scan error: ${e.localizedMessage ?: "Unknown failure"}") }
         }
     }
 
@@ -344,6 +351,8 @@ class AndroidBluetoothRepository(
             override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
                 logDiagnostic("GATT connection state: status=$status, newState=$newState")
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                    connectTimeoutJob?.cancel()
+                    connectTimeoutJob = null
                     activeGatt = gatt
                     _connectionState.update {
                         it.copy(
@@ -368,6 +377,11 @@ class AndroidBluetoothRepository(
                 logDiagnostic("onServicesDiscovered: status=$status")
                 if (status == BluetoothGatt.GATT_SUCCESS && gatt != null) {
                     processDiscoveredServices(gatt)
+                    try {
+                        @SuppressLint("MissingPermission")
+                        val started = gatt.readRemoteRssi()
+                        logDiagnostic("Initial RSSI poll requested: $started")
+                    } catch (_: Exception) {}
                 } else {
                     _connectionState.update {
                         it.copy(phase = ConnectionPhase.READY, message = "Connected (service discovery error $status)")
@@ -429,6 +443,12 @@ class AndroidBluetoothRepository(
                     handleCharacteristicUpdate(characteristic)
                 }
             }
+
+            override fun onReadRemoteRssi(gatt: BluetoothGatt?, rssi: Int, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS && gatt == activeGatt) {
+                    _signalRssiDbm.value = rssi
+                }
+            }
         }
 
         try {
@@ -438,9 +458,30 @@ class AndroidBluetoothRepository(
                 BluetoothDevice.TRANSPORT_AUTO
             }
             activeGatt = device.connectGatt(context, false, gattCallback, transport)
+            connectTimeoutJob?.cancel()
+            connectTimeoutJob = coroutineScope.launch {
+                delay(12_000L)
+                val phase = _connectionState.value.phase
+                if (phase == ConnectionPhase.CONNECTING || phase == ConnectionPhase.DISCOVERING_SERVICES) {
+                    logDiagnostic("GATT connection attempt timed out after 12s")
+                    disconnectSync("Connection timed out — ensure earbuds are awake")
+                    _connectionState.update {
+                        it.copy(phase = ConnectionPhase.ERROR, message = "Connection timed out. Open the case lid and retry.")
+                    }
+                }
+            }
+        } catch (se: SecurityException) {
+            logDiagnostic("SecurityException in connectGatt: ${se.message}")
+            disconnectSync("Bluetooth permission required")
+            _connectionState.update {
+                it.copy(phase = ConnectionPhase.ERROR, message = "Bluetooth Connect permission required")
+            }
         } catch (e: Exception) {
             logDiagnostic("Exception in connectGatt: ${e.message}")
-            disconnectSync("Connection error: ${e.localizedMessage}")
+            disconnectSync("Connection error: ${e.localizedMessage ?: "Unknown"}")
+            _connectionState.update {
+                it.copy(phase = ConnectionPhase.ERROR, message = "Connection error: ${e.localizedMessage ?: "Could not connect"}")
+            }
         }
     }
 
@@ -674,6 +715,8 @@ class AndroidBluetoothRepository(
 
     private fun disconnectSync(reason: String) {
         logDiagnostic("Disconnecting: $reason")
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = null
         queue.cancelAll()
         try {
             @SuppressLint("MissingPermission")
@@ -697,6 +740,20 @@ class AndroidBluetoothRepository(
         _currentListeningMode.value = null
         _discoveredServices.value = emptyList()
         _capabilities.value = ProtocolCapabilities.DEFAULT_UNVERIFIED
+        _signalRssiDbm.value = null
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun refreshSignalStrength() {
+        val gatt = activeGatt ?: return
+        if (_connectionState.value.phase != ConnectionPhase.READY ||
+            _connectionState.value.deviceId == VIRTUAL_DEVICE_ID
+        ) return
+        try {
+            gatt.readRemoteRssi()
+        } catch (se: SecurityException) {
+            logDiagnostic("RSSI read permission notice: ${se.message}")
+        } catch (_: Exception) {}
     }
 
     override suspend fun disconnect() {
@@ -786,6 +843,55 @@ class AndroidBluetoothRepository(
             val err = writeResult.exceptionOrNull()?.message ?: "GATT transmission failed"
             logDiagnostic("Failed to write ANC mode: $err")
             DeviceCommandResult.Rejected("Hardware command failed: $err")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    override suspend fun setAncTuning(strengthPercent: Int, windReduction: Boolean): DeviceCommandResult {
+        val clamped = strengthPercent.coerceIn(25, 100)
+        if (_connectionState.value.deviceId == VIRTUAL_DEVICE_ID) {
+            logDiagnostic("Virtual ANC tuned: strength=$clamped%, windFilter=$windReduction")
+            return DeviceCommandResult.Confirmed("ANC intensity ($clamped%) & Wind Filter ${if (windReduction) "ON" else "OFF"} applied")
+        }
+        val gatt = activeGatt
+        val writeChar = controlWriteChar
+        if (gatt == null || _connectionState.value.phase != ConnectionPhase.READY) {
+            logDiagnostic("ANC tuning saved locally (earbuds not connected)")
+            return DeviceCommandResult.SentButUnconfirmed("Saved ANC strength ($clamped%) locally for next connection")
+        }
+        if (writeChar == null) {
+            logDiagnostic("ANC tuning saved locally: fixed-step firmware (no custom depth GATT characteristic)")
+            return DeviceCommandResult.SentButUnconfirmed("ANC tuning saved locally (fixed-depth hardware firmware)")
+        }
+        val isJieLi = writeChar.uuid == VerifiedEclipseProtocol.UUID_JIELI_RCSP_WRITE ||
+            writeChar.uuid == VerifiedEclipseProtocol.UUID_JIELI_ALT_WRITE
+        val payload = if (isJieLi) {
+            VerifiedEclipseProtocol.buildJieLiRcspAncTuningCommand(clamped, windReduction)
+        } else {
+            VerifiedEclipseProtocol.buildVendorFramedAncTuningCommand(clamped, windReduction)
+        }
+        val res = queue.execute<Unit>("Write ANC Tuning ($clamped%)") {
+            val writeType = if ((writeChar.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            }
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(writeChar, payload, writeType) == BluetoothStatusCodes.SUCCESS
+            } else {
+                writeChar.value = payload
+                writeChar.writeType = writeType
+                gatt.writeCharacteristic(writeChar)
+            }
+        }
+        return if (res.isSuccess) {
+            logDiagnostic("ANC tuning GATT write confirmed: $clamped%, wind=$windReduction")
+            DeviceCommandResult.Confirmed("ANC strength ($clamped%) synced to earbuds")
+        } else {
+            val msg = res.exceptionOrNull()?.message ?: "GATT write failed"
+            logDiagnostic("ANC tuning failed: $msg")
+            DeviceCommandResult.Rejected("ANC tuning failed: $msg")
         }
     }
 
@@ -899,5 +1005,13 @@ class AndroidBluetoothRepository(
             }
         }
         return reportedFirmware
+    }
+
+    override fun isBluetoothEnabled(): Boolean {
+        return bluetoothAdapter?.isEnabled == true
+    }
+
+    override fun clearDiagnosticsLogs() {
+        _diagnosticsLogs.value = listOf("[${timeFormat.format(Date())}] Diagnostics log cleared by user")
     }
 }

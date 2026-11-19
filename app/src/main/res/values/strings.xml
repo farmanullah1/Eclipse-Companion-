@@ -1,24 +1,32 @@
 <resources>
     <string name="app_name">Eclipse Companion</string>
     <string name="title_devices">Devices</string>
-    <string name="title_touch_settings">Touch Settings</string>
-    <string name="title_sound_settings">Sound Settings</string>
+    <string name="title_touch_settings">Touch Controls</string>
+    <string name="title_sound_settings">Audio Presets</string>
     <string name="title_audio_presets">Audio Presets</string>
+    <string name="title_equalizer_studio">10-Band Equalizer</string>
     <string name="title_hearing_assist">Hearing Assist</string>
-    <string name="title_relaxation">Relaxation</string>
-    <string name="title_sound_tools">Sound Tools</string>
+    <string name="title_relaxation">Soundscapes &amp; Focus</string>
+    <string name="title_sound_tools">Acoustic Maintenance</string>
     <string name="title_clean_dust">Clean Dust</string>
     <string name="title_drain_moisture">Drain Moisture</string>
-    <string name="title_name_change">Name Change</string>
+    <string name="title_name_change">Rename Earbuds</string>
     <string name="title_device_info">Device Information</string>
-    <string name="title_diagnostics">Diagnostics</string>
-    <string name="title_help">Help &amp; Troubleshooting</string>
-    <string name="title_settings">Settings</string>
+    <string name="title_diagnostics">Hardware Diagnostics</string>
+    <string name="title_help">Help &amp; Offline Manual</string>
+    <string name="title_settings">App Settings</string>
+    <string name="title_tips">Tips &amp; Advice</string>
+    <string name="title_products">Product Specifications</string>
+    <string name="title_find_earbuds">Find My Earbuds</string>
+    <string name="title_fit_test">Ear Tip Fit Test</string>
+    <string name="title_hearing_health">Hearing Health</string>
+    <string name="title_spatial_audio">Spatial Soundstage</string>
 
     <!-- Content descriptions -->
     <string name="cd_back">Back</string>
     <string name="cd_settings">Settings</string>
     <string name="cd_more_options">More options</string>
+    <string name="cd_toggle_appearance">Toggle light and dark mode</string>
     <string name="cd_earbuds_illustration">Ronin Eclipse earbuds and charging case illustration</string>
     <string name="cd_left_earbud">Left earbud</string>
     <string name="cd_right_earbud">Right earbud</string>
@@ -26,4 +34,179 @@
     <string name="cd_refresh">Refresh status</string>
     <string name="widget_description">Eclipse earbud battery status and quick listening mode controls</string>
     <string name="tile_name">Ronin ANC</string>
+
+    <!-- Settings & Appearance -->
+    <string name="settings_appearance_title">Appearance Mode</string>
+    <string name="settings_appearance_subtitle">Follow device settings or lock Light / Dark mode</string>
+    <string name="settings_amoled_title">AMOLED Pure Black</string>
+    <string name="settings_amoled_subtitle">Use true #000000 backgrounds in Dark mode to save OLED battery</string>
+    <string name="settings_dynamic_color_title">Material You Dynamic Color</string>
+    <string name="settings_dynamic_color_subtitle">Adapt accents to your Android wallpaper (Android 12+)</string>
+    <string name="settings_dynamic_color_unsupported">Requires Android 12 or newer; using signature palette</string>
+    <string name="settings_finish_title">Earbuds Hardware Colorway</string>
+    <string name="settings_finish_subtitle">Switch illustrated hardware finish on Home and Fit Test</string>
+    <string name="settings_preview_title">Live Theme Preview</string>
+    <string name="settings_preview_subtitle">Instant preview of battery pills, ANC toggle, and EQ curve</string>
+    <string name="settings_palette_title">Visual Palette &amp; Accent</string>
+    <string name="settings_palette_subtitle">Each signature palette adapts cleanly across Light and Dark modes</string>
+    <string name="settings_battery_alert_title">Low Battery Alert</string>
+    <string name="settings_battery_alert_subtitle">Warn on Home when an earbud or case drops below this level</string>
+    <string name="settings_eq_portability_title">EQ Preset Backup</string>
+    <string name="settings_eq_portability_subtitle">Copy custom 10-band curves as JSON or import shared presets</string>
+    <string name="settings_privacy_title">Offline Privacy Guarantee</string>
+    <string name="settings_privacy_body">• No internet permission in AndroidManifest\n• All presets, themes, and touch settings stay on this phone\n• Microphone turns on only when you start Hearing Assist\n• Independent companion app, not affiliated with Ronin</string>
+    <string name="settings_clear_data">Clear Local App Preferences</string>
+
+    <!-- Soundscapes & Sound Tools -->
+    <string name="relax_ambient_profile">AMBIENT PROFILE</string>
+    <string name="relax_session_duration">SESSION DURATION</string>
+    <string name="relax_start">Start Session</string>
+    <string name="relax_pause">Pause Session</string>
+    <string name="tools_clean_title">How Clean Dust Works</string>
+    <string name="tools_clean_body">Plays brisk 350–650 Hz tones to vibrate loose dust off the speaker mesh. Remove both earbuds and point grilles down onto a clean tissue before starting.</string>
+    <string name="tools_drain_title">How Drain Moisture Works</string>
+    <string name="tools_drain_body">Plays steady 145 Hz pulses to nudge water or sweat droplets out of the sound nozzle. Remove earbuds first and pat dry gently afterward.</string>
+
+    <!-- Hearing Assist -->
+    <string name="assist_intro">Boosts nearby voices through your phone microphone and plays them clearly through your earbuds with zero cloud recording.</string>
+    <string name="assist_meter_label">Live Mic Signal</string>
+    <string name="assist_limiter_badge">Peak Limiter Active</string>
+    <string name="assist_warning">Feedback Tip: Set the phone near the speaker and wear earbuds snugly. If you hear a high squeal, tap Stop and lower Output Level.</string>
+    <string name="assist_privacy">100% private: audio is processed in live memory and never saved.</string>
+
+    <!-- Touch Controls -->
+    <string name="touch_bundles_title">Quick Gesture Bundles</string>
+    <string name="touch_bundles_subtitle">Load balanced Left &amp; Right tap controls in one tap</string>
+    <string name="touch_apply_cta">Apply Controls to Earbuds</string>
+
+    <!-- Help Search & Plain-English Manual -->
+    <string name="help_search_hint">Search manual (e.g. ANC, battery, pairing, dust)</string>
+    <string name="help_empty_results">No matching guide topics found. Try searching for battery, ANC, or EQ.</string>
+    <string name="help_hw_title">Ronin Eclipse (R-7065) Overview</string>
+    <string name="help_hw_body">• 10 mm dynamic drivers with custom tuning\n• Bluetooth 5.3 wireless audio &amp; BLE controls\n• Active Noise Cancelling (ANC) up to -30 dB\n• 4-mic Clear Call noise filtering (ENC)\n• 60 mAh earbuds + 700 mAh USB-C case</string>
+    <string name="help_anc_title">Noise Control Modes Explained</string>
+    <string name="help_anc_body">• Noise Reduction (ANC): Quietens steady low rumble like engines, traffic, and fans.\n• Transparency: Lets outside voices and traffic in so you stay aware.\n• Off: Natural ear-tip seal with no extra processing.\n• Call Clear Voice (ENC): Keeps background wind and chatter out of phone calls.</string>
+    <string name="help_pair_title">Pairing &amp; Emulator Testing</string>
+    <string name="help_pair_body">1. Seat both earbuds in the case and open the lid to enter pairing mode.\n2. Tap Scan &amp; Pair New Device on Home or the Devices tab.\n3. Testing without hardware? Tap Try Virtual Emulator Mode on Home.</string>
+    <string name="help_case_title">Why Case Battery Sometimes Hides</string>
+    <string name="help_case_body">The charging case reports battery only when at least one earbud sits inside the cradle with the lid open. While both buds are in your ears, the case sleeps to save power.</string>
+    <string name="help_assist_title">Hearing Assist Checklist</string>
+    <string name="help_assist_body">• Place your phone steadily facing the person speaking.\n• Start near 15% Output Level and raise slowly.\n• Enable Peak Limiter to soften sudden loud claps or clatter.</string>
+    <string name="help_clean_title">Using Clean Dust &amp; Drain Moisture</string>
+    <string name="help_clean_body">Always take your earbuds out before running maintenance tones. Point the speaker grilles downward onto a dry tissue so particles or droplets fall clear.</string>
+
+    <!-- Tips & Product Specs -->
+    <string name="tips_fit_title">Ear Tip Fit &amp; Deep Bass</string>
+    <string name="tips_fit_body">Try all included tip sizes. A snug seal blocks outside noise passively and keeps sub-bass punchy during ANC.</string>
+    <string name="tips_safe_title">Healthy Volume Habits</string>
+    <string name="tips_safe_body">Keep Safe Volume Limiter enabled on long commutes. Take short 5-minute quiet breaks every hour.</string>
+    <string name="tips_street_title">Street &amp; Traffic Awareness</string>
+    <string name="tips_street_body">Use Transparency mode when crossing roads or cycling, and keep one eye on approaching traffic.</string>
+    <string name="tips_care_title">Dry Contact Maintenance</string>
+    <string name="tips_care_body">Wipe gold charging pins weekly with a dry microfiber cloth so earbuds charge evenly inside the case.</string>
+    <string name="tips_battery_title">Preserve Battery Lifespan</string>
+    <string name="tips_battery_body">Avoid storing earbuds at 0% for weeks or leaving the charging case in hot sunlight.</string>
+    <string name="tips_pairing_title">Instant Reconnect</string>
+    <string name="tips_pairing_body">Open the case lid near your phone and tap Reconnect on Home to resume your last EQ curve and ANC mode.</string>
+    <string name="products_summary_title">Ronin Eclipse R-7065 Highlights</string>
+    <string name="products_summary_body">Compact wireless earbuds built around 10 mm composite drivers, hybrid -30 dB ANC, Transparency passthrough, and a 700 mAh magnetic USB-C case.</string>
+    <string name="products_power_title">Power &amp; Charging Notes</string>
+    <string name="products_power_body">Each earbud holds 60 mAh and recharges inside the 700 mAh case. Case level updates whenever an earbud rests inside with the lid open. Single-device Bluetooth connection only.</string>
+    <string name="products_modes_title">Acoustic Modes Breakdown</string>
+    <string name="products_modes_body">ANC suppresses continuous rumble; Transparency blends outside speech; Off uses passive silicone isolation; Call ENC cleans up outgoing voice audio.</string>
+
+    <!-- Scheduled Dark, High Contrast & Quick-Start -->
+    <string name="settings_schedule_title">Scheduled Evening Dark Mode</string>
+    <string name="settings_schedule_subtitle">Switch automatically between daylight Light mode and evening Dark mode</string>
+    <string name="settings_high_contrast_title">High-Contrast Accessibility</string>
+    <string name="settings_high_contrast_subtitle">Sharper card borders and higher muted text contrast in Light and Dark modes</string>
+    <string name="settings_replay_tour">Replay Home Quick-Start Guide</string>
+
+    <!-- Home Quick-Start, Scenes & Battery Estimator -->
+    <string name="quickstart_badge">QUICK-START TOUR</string>
+    <string name="quickstart_title">Get the best from Ronin Eclipse</string>
+    <string name="quickstart_subtitle">Follow these four quick offline checks anytime:</string>
+    <string name="quickstart_dismiss">Hide Guide</string>
+    <string name="home_scenes_label">SMART AUDIO SCENES</string>
+    <string name="home_scenes_subtitle">1-tap ANC, EQ, spatial stage &amp; touch bundle</string>
+
+    <!-- Channel & Latency Screen -->
+    <string name="title_channel_latency">Channel &amp; Latency</string>
+    <string name="channel_balance_title">Left / Right Channel Check</string>
+    <string name="channel_balance_subtitle">Play isolated chimes to verify earbud drivers and fine-tune L/R balance</string>
+    <string name="latency_tester_title">Tap-Sync Latency Tester</string>
+    <string name="latency_tester_subtitle">Tap the pad right when you hear each pulse chime to measure wireless delay</string>
+
+    <!-- Spatial Soundstage -->
+    <string name="spatial_active_badge">3D SOUNDSTAGE ACTIVE</string>
+    <string name="spatial_off_badge">SPATIAL AUDIO STANDBY</string>
+    <string name="spatial_card_title">Spatial Soundstage Studio</string>
+    <string name="spatial_card_subtitle">Expands stereo audio into an adjustable virtual acoustic space</string>
+    <string name="spatial_presets_label">ROOM SIZE PRESETS</string>
+
+    <!-- Scan Screen -->
+    <string name="scan_ready">READY TO PAIR</string>
+    <string name="scan_connecting">CONNECTING...</string>
+    <string name="scan_connected">CONNECTED</string>
+    <string name="scan_emulator_title">VIRTUAL EARBUDS SANDBOX</string>
+    <string name="scan_emulator_body">No earbuds nearby? Connect a virtual Ronin Eclipse to explore ANC controls, 10-band EQ presets, battery estimates, and Spatial Soundstage.</string>
+
+    <!-- Equalizer & Presets -->
+    <string name="eq_search_hint">Filter presets (e.g. Focus, Bass, Custom)</string>
+    <string name="eq_duplicate">Duplicate</string>
+    <string name="eq_rename">Rename</string>
+
+    <!-- Diagnostics -->
+    <string name="diag_identity_title">DEVICE IDENTITY &amp; ROUTE</string>
+    <string name="diag_cmd_title">GATT COMMAND TESTER</string>
+    <string name="diag_cmd_subtitle">Send verified Bluetooth packets directly to connected earbuds and inspect replies:</string>
+    <string name="diag_logs_title">BLUETOOTH &amp; EVENT LOGS</string>
+    <string name="diag_clear_logs">Clear</string>
+    <string name="diag_empty_logs">No log entries match this filter yet.</string>
+
+    <!-- Wave 4: ANC Fine-Tuning, Battery Health, Sleep Auto Fade, Call Voice Studio -->
+    <string name="anc_tuning_label">ANC FINE-TUNING</string>
+    <string name="anc_strength_title">Cancellation Strength</string>
+    <string name="anc_wind_title">Wind-Noise Reduction</string>
+    <string name="anc_wind_subtitle">Tames outdoor breeze buffeting across the outer ANC mics</string>
+
+    <string name="battery_health_title">Battery Health &amp; Cycle Insights</string>
+    <string name="battery_health_subtitle">Estimated li-ion cell retention and L/R wear balance</string>
+    <string name="smart_charge_guard_title">80% Smart Charge Guard</string>
+    <string name="smart_charge_guard_subtitle">Alerts when earbuds reach 80% to reduce high-voltage cell aging</string>
+    <string name="battery_log_cycle">Log +1 Cycle</string>
+
+    <string name="sleep_fade_title">Gentle 30s Sleep Fade-Out</string>
+    <string name="sleep_fade_subtitle">Smoothly lowers ambient audio before your timer ends</string>
+    <string name="sleep_fading_badge">Fading out gently…</string>
+
+    <string name="title_call_voice_studio">Call Voice Studio</string>
+    <string name="call_voice_subtitle">Shape outgoing voice clarity &amp; test mic pickup offline</string>
+    <string name="call_voice_eq_section">VOICE CLARITY PROFILE</string>
+    <string name="call_mic_test_section">LIVE MICROPHONE TEST</string>
+    <string name="call_mic_meter_label">Voice Pickup Level</string>
+    <string name="call_monitor_title">Headphone Live Monitor (-6 dB)</string>
+    <string name="call_mic_start">Start Mic Test</string>
+    <string name="call_mic_stop">Stop Mic Test</string>
+    <string name="call_speaker_warning">On Phone Speaker: Connect earbuds or wired headphones before enabling live monitor to avoid acoustic howl.</string>
+    <string name="call_mic_privacy_note">Audio is metered live in memory only — nothing is recorded or saved.</string>
+    <string name="call_mic_perm_title">Microphone Permission Needed</string>
+    <string name="call_mic_perm_body">Grant Microphone permission to measure voice pickup levels and check for clipping.</string>
+    <string name="action_grant_mic">Grant Mic</string>
+    <string name="settings_open_help">Open Help &amp; Offline Manual</string>
+    <string name="hearing_speaker_warning">Phone speaker route detected — wear earbuds or wired headphones to prevent feedback squeal.</string>
+
+    <!-- Wave 5: Live Sweep, Signal Meter, Volume Summary, Quick Search -->
+    <string name="sweep_title">20 Hz – 16 kHz Frequency Sweep</string>
+    <string name="sweep_subtitle">Sweep smoothly across sub-bass to treble to check L/R driver response and seal</string>
+    <string name="sweep_start">Start Frequency Sweep</string>
+    <string name="sweep_stop">Stop Sweep</string>
+    <string name="sweep_channel_label">Route Sweep Audio</string>
+    <string name="signal_label">Signal Quality</string>
+    <string name="volume_health_title">Listening Volume &amp; Ear Health</string>
+    <string name="volume_health_open">Open Care &amp; Limiter</string>
+    <string name="home_search_hint">Search tools (e.g. EQ, touch, sweep, mic)</string>
+    <string name="settings_search_hint">Search settings (e.g. contrast, schedule, theme)</string>
+    <string name="search_empty_results">No matching controls found for this filter.</string>
+    <string name="action_reset_filters">Reset Filters</string>
 </resources>

@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -11,44 +13,51 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.domain.BatteryState
 import com.example.domain.ReportedValue
-import com.example.ui.theme.DarkSuccess
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EarbudBatteryRow(
     batteryState: BatteryState,
+    lowBatteryThreshold: Int = 20,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         BatteryPill(
             label = "L",
-            reading = batteryState.left
+            fullLabel = "Left earbud",
+            reading = batteryState.left,
+            lowBatteryThreshold = lowBatteryThreshold
         )
         BatteryPill(
             label = "R",
-            reading = batteryState.right
+            fullLabel = "Right earbud",
+            reading = batteryState.right,
+            lowBatteryThreshold = lowBatteryThreshold
         )
         if (batteryState.case.isAvailable) {
             BatteryPill(
                 label = "Case",
-                reading = batteryState.case
+                fullLabel = "Charging case",
+                reading = batteryState.case,
+                lowBatteryThreshold = lowBatteryThreshold
             )
         }
     }
@@ -57,46 +66,51 @@ fun EarbudBatteryRow(
 @Composable
 private fun BatteryPill(
     label: String,
-    reading: ReportedValue<Int>
+    fullLabel: String,
+    reading: ReportedValue<Int>,
+    lowBatteryThreshold: Int
 ) {
-    val (text, color, icon) = when (reading) {
+    val (text, color) = when (reading) {
         is ReportedValue.Available -> {
             val pct = reading.value
-            val c = if (pct <= 20) Color(0xFFF2A09A) else DarkSuccess
-            Triple("$pct%", c, Icons.Default.BatteryFull)
+            val c = if (pct <= lowBatteryThreshold) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
+            "$pct%" to c
         }
         is ReportedValue.Unavailable -> {
-            Triple("--", Color(0xFF7A7D85), Icons.Default.BatteryFull)
+            "--" to MaterialTheme.colorScheme.onSurfaceVariant
         }
     }
 
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF222428))
-            .border(1.dp, Color(0xFF33363D), RoundedCornerShape(12.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$fullLabel battery $text"
+            }
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = label,
-                fontSize = 11.sp,
+                style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFB0B3BA)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(
-                imageVector = icon,
+                imageVector = Icons.Default.BatteryFull,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(3.dp))
             Text(
                 text = text,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFF3F3F0)
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }

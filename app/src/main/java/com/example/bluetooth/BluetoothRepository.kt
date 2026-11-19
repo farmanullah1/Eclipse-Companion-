@@ -15,17 +15,22 @@ interface BluetoothRepository {
     val capabilities: StateFlow<ProtocolCapabilities>
     val diagnosticsLogs: StateFlow<List<String>>
     val discoveredServices: StateFlow<List<DiscoveredGattService>>
+    val signalRssiDbm: StateFlow<Int?>
 
     suspend fun startScan(timeoutMillis: Long = 12_000L)
     suspend fun stopScan()
     suspend fun connect(deviceId: String)
     suspend fun disconnect()
     suspend fun refreshBattery(): BatteryState
+    suspend fun refreshSignalStrength()
     suspend fun setListeningMode(mode: ListeningMode): DeviceCommandResult
+    suspend fun setAncTuning(strengthPercent: Int, windReduction: Boolean): DeviceCommandResult
     suspend fun applyEqProfile(profile: EqProfile): DeviceCommandResult
     suspend fun applyTouchSettings(settings: DeviceTouchSettings): DeviceCommandResult
     suspend fun setGamingMode(enabled: Boolean): DeviceCommandResult
     suspend fun setDeviceName(newName: String): DeviceCommandResult
     suspend fun readFirmwareVersion(): String?
     suspend fun sendRawCommand(payload: ByteArray): DeviceCommandResult
+    fun isBluetoothEnabled(): Boolean
+    fun clearDiagnosticsLogs()
 }

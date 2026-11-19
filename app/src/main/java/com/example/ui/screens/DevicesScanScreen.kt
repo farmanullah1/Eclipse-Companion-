@@ -4,61 +4,78 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.bluetooth.Compatibility
+import com.example.bluetooth.NearbyDevice
+import com.example.domain.AppError
 import com.example.domain.ConnectionPhase
+import com.example.domain.ErrorScope
+import com.example.domain.ErrorSeverity
+import com.example.domain.RecoveryActionType
+import com.example.domain.SignalQualityState
 import com.example.ui.components.EclipseArtwork
-import com.example.ui.theme.DarkAccent
-import com.example.ui.theme.DarkAccentLight
-import com.example.ui.theme.DarkSuccess
+import com.example.ui.components.EclipseInlineErrorBanner
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseSignalMeter
+import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseTopBar
+import com.example.ui.theme.EarbudFinish
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -69,358 +86,528 @@ fun DevicesScanScreen(
 ) {
     val connectionState by viewModel.bluetoothRepository.connectionState.collectAsState()
     val nearbyDevices by viewModel.bluetoothRepository.nearbyDevices.collectAsState()
+    val earbudFinish by viewModel.earbudFinish.collectAsState()
+    val signalQuality by viewModel.signalQualityState.collectAsState()
+    val activeError by viewModel.activeError.collectAsState()
+    val eclipseColors = LocalEclipseColors.current
+    val haptic = LocalHapticFeedback.current
+
+    val scanError = activeError?.takeIf { it.scope == ErrorScope.SCAN }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         val allGranted = permissions.values.all { it }
         if (allGranted) {
+            viewModel.clearError(ErrorScope.SCAN)
             viewModel.startBleScan()
         } else {
-            viewModel.showNotification("Bluetooth scanning permission required to find earbuds", isError = true)
+            viewModel.reportError(
+                AppError(
+                    title = "Bluetooth Permission Needed",
+                    message = "Allow Nearby Devices / Bluetooth access to discover real earbuds, or try Virtual Emulator Mode.",
+                    severity = ErrorSeverity.ERROR,
+                    recoveryLabel = "Use Virtual Demo",
+                    recoveryAction = RecoveryActionType.USE_VIRTUAL_DEMO,
+                    scope = ErrorScope.SCAN
+                )
+            )
         }
     }
 
     val isScanning = connectionState.phase == ConnectionPhase.SCANNING
     val isConnecting = connectionState.phase == ConnectionPhase.CONNECTING ||
-            connectionState.phase == ConnectionPhase.DISCOVERING_SERVICES
+        connectionState.phase == ConnectionPhase.DISCOVERING_SERVICES
     val isConnected = connectionState.phase == ConnectionPhase.READY
 
-    LazyColumn(
+    val primaryAction: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val target = nearbyDevices.firstOrNull { it.compatibility == Compatibility.VERIFIED_ECLIPSE }
+            ?: nearbyDevices.firstOrNull()
+        if (isConnected) {
+            viewModel.disconnectDevice()
+        } else if (target != null) {
+            viewModel.connectDevice(target.id)
+        } else {
+            requestScanPermissions(permissionLauncher)
+        }
+    }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF121314))
-            .padding(horizontal = 20.dp)
-            .testTag("devices_scan_screen"),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("devices_scan_screen")
     ) {
-        // Top Bar
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { viewModel.navigateTo(AppScreen.HOME) },
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
-                }
+        EclipseTopBar(
+            title = stringResource(R.string.title_devices),
+            onBack = { viewModel.navigateTo(AppScreen.HOME) },
+            trailingIcon = Icons.Default.Tune,
+            trailingContentDescription = stringResource(R.string.title_diagnostics),
+            trailingTestTag = "scan_diagnostics_button",
+            onTrailingClick = { viewModel.navigateTo(AppScreen.DIAGNOSTICS) }
+        )
 
-                Text(
-                    text = "Devices",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+        EclipseInlineErrorBanner(
+            error = scanError,
+            onRecoveryClick = { err ->
+                viewModel.performErrorRecovery(
+                    error = err,
+                    onRequestBlePermission = { requestScanPermissions(permissionLauncher) }
                 )
+            },
+            onDismiss = { viewModel.clearError(ErrorScope.SCAN) },
+            modifier = Modifier.padding(horizontal = EclipseSpacing.ScreenHorizontal)
+        )
 
-                IconButton(
-                    onClick = { viewModel.navigateTo(AppScreen.DIAGNOSTICS) },
-                    modifier = Modifier.size(42.dp)
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = EclipseSpacing.ScreenHorizontal)
+        ) {
+            val isWide = maxWidth >= 600.dp
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Options",
-                        tint = Color.White
-                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ScanHeroPane(
+                            earbudFinish = earbudFinish,
+                            isConnected = isConnected,
+                            isConnecting = isConnecting,
+                            isScanning = isScanning,
+                            signalQuality = signalQuality,
+                            onPrimaryAction = primaryAction,
+                            onScanClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                requestScanPermissions(permissionLauncher)
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight()
+                    ) {
+                        item {
+                            VirtualSandboxCard(
+                                onConnectVirtual = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.connectVirtualDemoDevice()
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                        if (nearbyDevices.isNotEmpty()) {
+                            item {
+                                DetectedHeaderRow(
+                                    isScanning = isScanning,
+                                    onStopScan = { viewModel.stopBleScan() }
+                                )
+                            }
+                            items(nearbyDevices) { device ->
+                                DetectedDeviceRow(
+                                    device = device,
+                                    borderWidth = eclipseColors.cardBorderWidth,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.connectDevice(device.id)
+                                    }
+                                )
+                            }
+                        }
+                        item { Spacer(modifier = Modifier.height(32.dp)) }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        ScanHeroPane(
+                            earbudFinish = earbudFinish,
+                            isConnected = isConnected,
+                            isConnecting = isConnecting,
+                            isScanning = isScanning,
+                            signalQuality = signalQuality,
+                            onPrimaryAction = primaryAction,
+                            onScanClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                requestScanPermissions(permissionLauncher)
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        VirtualSandboxCard(
+                            onConnectVirtual = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.connectVirtualDemoDevice()
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
+
+                    if (nearbyDevices.isNotEmpty()) {
+                        item {
+                            DetectedHeaderRow(
+                                isScanning = isScanning,
+                                onStopScan = { viewModel.stopBleScan() }
+                            )
+                        }
+                        items(nearbyDevices) { device ->
+                            DetectedDeviceRow(
+                                device = device,
+                                borderWidth = eclipseColors.cardBorderWidth,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.connectDevice(device.id)
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        Spacer(modifier = Modifier.height(40.dp))
+                    }
                 }
             }
         }
+    }
+}
 
-        // Center Product Graphic (Matching Screenshot 1)
-        item {
-            Spacer(modifier = Modifier.height(16.dp))
-            EclipseArtwork(
-                modifier = Modifier.fillMaxWidth(0.9f),
-                height = 240.dp
+@Composable
+private fun ScanHeroPane(
+    earbudFinish: EarbudFinish,
+    isConnected: Boolean,
+    isConnecting: Boolean,
+    isScanning: Boolean,
+    signalQuality: SignalQualityState,
+    onPrimaryAction: () -> Unit,
+    onScanClick: () -> Unit
+) {
+    val eclipseColors = LocalEclipseColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        EclipseArtwork(
+            modifier = Modifier.fillMaxWidth(0.92f),
+            height = 220.dp,
+            finish = earbudFinish
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Text(
+            text = "RONiN ECLIPSE",
+            style = MaterialTheme.typography.headlineSmall,
+            letterSpacing = 2.sp,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary)
             )
-            Spacer(modifier = Modifier.height(20.dp))
-
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "RONiN ECLIPSE",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = 2.sp,
-                color = Color.White
+                text = stringResource(
+                    when {
+                        isConnected -> R.string.scan_connected
+                        isConnecting -> R.string.scan_connecting
+                        else -> R.string.scan_ready
+                    }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                letterSpacing = 1.sp
             )
+        }
 
-            Spacer(modifier = Modifier.height(6.dp))
+        if (isConnected) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(EclipseSpacing.CardRadius))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.CardRadius))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("scan_signal_meter")
+            ) {
+                EclipseSignalMeter(
+                    signalQuality = signalQuality,
+                    showSummary = true
+                )
+            }
+        }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (isConnected) DarkSuccess else Color(0xFF818CF8))
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Button(
+            onClick = onPrimaryAction,
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .heightIn(min = 54.dp)
+                .clip(RoundedCornerShape(27.dp))
+                .testTag("connect_primary_button"),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary
+            )
+        ) {
+            if (isConnecting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onSecondary,
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(stringResource(R.string.scan_connecting), style = MaterialTheme.typography.labelLarge, letterSpacing = 1.5.sp)
+            } else {
+                Text(
+                    text = if (isConnected) "DISCONNECT" else "CONNECT",
+                    style = MaterialTheme.typography.labelLarge,
+                    letterSpacing = 1.5.sp
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        TextButton(
+            onClick = onScanClick,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("add_device_button")
+        ) {
+            if (isScanning) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Scanning nearby...", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isConnected) "CONNECTED" else if (isConnecting) "CONNECTING..." else "READY",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF9EA0A6),
+                    text = "Add Device",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VirtualSandboxCard(onConnectVirtual: () -> Unit) {
+    val eclipseColors = LocalEclipseColors.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("emulator_test_mode_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = eclipseColors.warningContainer),
+        border = BorderStroke(eclipseColors.cardBorderWidth, eclipseColors.warningBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(eclipseColors.warningAccent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Science,
+                        contentDescription = null,
+                        tint = eclipseColors.warningAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = stringResource(R.string.scan_emulator_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = eclipseColors.onWarningContainer,
                     letterSpacing = 1.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Main Connect Pill Button (Screenshot 1: Glowing Blue/Purple button with "CONNECT >")
-            Button(
-                onClick = {
-                    val target = nearbyDevices.firstOrNull { it.compatibility == Compatibility.VERIFIED_ECLIPSE }
-                        ?: nearbyDevices.firstOrNull()
-                    if (target != null) {
-                        viewModel.connectDevice(target.id)
-                    } else {
-                        // Request permissions and start scan
-                        requestScanPermissions(permissionLauncher)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth(0.72f)
-                    .height(54.dp)
-                    .clip(RoundedCornerShape(27.dp))
-                    .testTag("connect_primary_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF5D5FEF)
-                )
-            ) {
-                if (isConnecting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("CONNECTING...", fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                } else {
-                    Text(
-                        text = if (isConnected) "DISCONNECT" else "CONNECT",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = Color.White
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Secondary "+ Add Device" Button
-            TextButton(
-                onClick = {
-                    requestScanPermissions(permissionLauncher)
-                },
-                modifier = Modifier.testTag("add_device_button")
-            ) {
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = DarkAccentLight,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Scanning nearby...", color = DarkAccentLight, fontSize = 14.sp)
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        tint = Color(0xFFB0B3BA),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Add Device",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFFB0B3BA)
-                    )
-                }
-            }
+            Text(
+                text = stringResource(R.string.scan_emulator_body),
+                style = MaterialTheme.typography.bodySmall,
+                color = eclipseColors.onWarningContainer
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Dedicated Emulator Test Mode Card
-            Card(
+            Button(
+                onClick = onConnectVirtual,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("emulator_test_mode_card"),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E2024)),
-                border = BorderStroke(1.dp, Color(0xFFFBBF24).copy(alpha = 0.6f))
+                    .heightIn(min = 48.dp)
+                    .testTag("connect_virtual_device_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary
+                ),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFBBF24).copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Science,
-                                contentDescription = null,
-                                tint = Color(0xFFFBBF24),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "EMULATOR TEST MODE",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFBBF24),
-                            letterSpacing = 1.sp
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = "Running in the browser emulator? Connect a virtual Ronin Eclipse to test battery indicators, ANC listening modes, touch controls, and equalizer presets without physical hardware.",
-                        fontSize = 12.sp,
-                        color = Color(0xFFB0B3BA),
-                        lineHeight = 17.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Button(
-                        onClick = {
-                            viewModel.connectVirtualDemoDevice()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .testTag("connect_virtual_device_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = "Connect Virtual Ronin Eclipse",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                }
+                Text(
+                    text = "Connect Virtual Ronin Eclipse",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+}
 
-        // Nearby and Paired Devices List Header
-        if (nearbyDevices.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "DETECTED EARBUDS",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF8E9199),
-                        letterSpacing = 1.sp
-                    )
-                    if (isScanning) {
-                        IconButton(onClick = { viewModel.stopBleScan() }) {
-                            Text("Stop", color = Color(0xFF818CF8), fontSize = 12.sp)
-                        }
-                    }
-                }
+@Composable
+private fun DetectedHeaderRow(
+    isScanning: Boolean,
+    onStopScan: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "DETECTED EARBUDS",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            letterSpacing = 1.sp
+        )
+        if (isScanning) {
+            TextButton(
+                onClick = onStopScan,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text("Stop", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             }
+        }
+    }
+}
 
-            items(nearbyDevices) { device ->
+@Composable
+private fun DetectedDeviceRow(
+    device: NearbyDevice,
+    borderWidth: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .heightIn(min = 60.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(borderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF1E2024))
-                        .border(1.dp, Color(0xFF2E313A), RoundedCornerShape(16.dp))
-                        .clickable { viewModel.connectDevice(device.id) }
-                        .padding(14.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF2A2D35)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Bluetooth,
-                                    contentDescription = null,
-                                    tint = if (device.compatibility == Compatibility.VERIFIED_ECLIPSE) DarkSuccess else Color(0xFF818CF8),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = device.displayName,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (device.isSystemPaired) "Paired Audio Device"
-                                    else if (device.rssi != null) "Signal: ${device.rssi} dBm"
-                                    else "Available",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF8E9199)
-                                )
-                            }
-                        }
-
-                        if (device.compatibility == Compatibility.VERIFIED_ECLIPSE) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(DarkSuccess.copy(alpha = 0.2f))
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("Eclipse Match", color = DarkSuccess, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Bluetooth,
+                        contentDescription = null,
+                        tint = if (device.compatibility == Compatibility.VERIFIED_ECLIPSE) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = device.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (device.isSystemPaired) "Paired Audio Device"
+                        else if (device.rssi != null) "Signal: ${device.rssi} dBm"
+                        else "Available",
+                        style = if (device.rssi != null) {
+                            MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily)
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        }
 
-        item {
-            Spacer(modifier = Modifier.height(40.dp))
+            if (device.compatibility == Compatibility.VERIFIED_ECLIPSE) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.tertiaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Eclipse Match",
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
         }
     }
 }

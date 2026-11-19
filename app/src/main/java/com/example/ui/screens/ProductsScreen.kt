@@ -4,123 +4,114 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.ui.theme.DarkAccentLight
-import com.example.viewmodel.AppScreen
+import com.example.R
+import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseScreenScaffold
+import com.example.ui.components.EclipseSpacing
 import com.example.viewmodel.MainViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProductsScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
-    val scrollState = rememberScrollState()
+    val specChips = listOf(
+        "BT 5.3",
+        "ANC -30 dB",
+        "10 mm Drivers",
+        "4-Mic ENC",
+        "60 / 700 mAh",
+        "USB-C"
+    )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF121314))
-            .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp)
-            .testTag("products_screen")
+    val cards = listOf(
+        stringResource(R.string.products_summary_title) to stringResource(R.string.products_summary_body),
+        stringResource(R.string.products_power_title) to stringResource(R.string.products_power_body),
+        stringResource(R.string.products_modes_title) to stringResource(R.string.products_modes_body),
+        "Care & Warranty Notes" to "Keep earbuds and gold charging contacts clean using a dry cloth. Check the printed leaflet inside your retail box for local warranty coverage."
+    )
+
+    EclipseScreenScaffold(
+        title = stringResource(R.string.title_products),
+        onBack = null,
+        modifier = modifier.testTag("products_screen")
     ) {
-        // Top Navigation Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
         ) {
-            IconButton(
-                onClick = { viewModel.navigateTo(AppScreen.HOME) },
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xFF222428))
-                    .size(42.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = Color.White
-                )
+            specChips.forEach { badge ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(EclipseSpacing.ControlRadius))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
             }
-
-            Text(
-                text = "Product Details",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-
-            Box(modifier = Modifier.size(42.dp))
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWide = maxWidth >= 600.dp
 
-        ProductCard(
-            title = "Ronin Eclipse R-7065",
-            body = "• Bluetooth 5.3 wireless chipset with low-latency audio transmission\n" +
-                    "• Active Noise Cancelling (ANC) with ambient Transparency Mode\n" +
-                    "• Quad-microphone Environmental Noise Cancellation (ENC) for voice calls\n" +
-                    "• Custom 10 mm dynamic composite diaphragm drivers\n" +
-                    "• Compact magnetic charging case with visual LED level indicators"
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        ProductCard(
-            title = "Battery & Power Specifications",
-            body = "• Earbud Battery Capacity: ~60 mAh per earbud\n" +
-                    "• Charging Case Battery Capacity: ~700 mAh\n" +
-                    "• Charging Interface: USB-C port\n" +
-                    "• Note: Case battery reporting is active while earbuds are seated in the cradle. No multipoint (two-device) connection is supported on this model."
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        ProductCard(
-            title = "ANC vs. Transparency vs. ENC",
-            body = "• Noise Reduction (ANC): Inverts outside ambient drone before it reaches your ear drums.\n" +
-                    "• Transparency Mode: Amplifies surrounding environmental acoustics through external microphones.\n" +
-                    "• Off Mode: Pure passive acoustic isolation with zero digital filtering.\n" +
-                    "• Call ENC: Isolates speech during calls and is completely independent of ANC."
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        ProductCard(
-            title = "Care & Physical Manual",
-            body = "Keep the earbuds and charging pins clean with a soft dry cloth. Refer to the printed documentation provided in the original retail box for warranty terms and customer service."
-        )
-
-        Spacer(modifier = Modifier.height(30.dp))
+            if (isWide) {
+                val left = cards.filterIndexed { idx, _ -> idx % 2 == 0 }
+                val right = cards.filterIndexed { idx, _ -> idx % 2 == 1 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ElementGap),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ElementGap)
+                    ) {
+                        left.forEach { (title, body) -> ProductCard(title = title, body = body) }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ElementGap)
+                    ) {
+                        right.forEach { (title, body) -> ProductCard(title = title, body = body) }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ElementGap)) {
+                    cards.forEach { (title, body) ->
+                        ProductCard(title = title, body = body)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -129,28 +120,17 @@ private fun ProductCard(
     title: String,
     body: String
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1E2024))
-            .border(1.dp, Color(0xFF2C2F36), RoundedCornerShape(16.dp))
-            .padding(16.dp)
-    ) {
-        Column {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = DarkAccentLight
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = body,
-                fontSize = 12.sp,
-                color = Color(0xFFD1D5DB),
-                lineHeight = 18.sp
-            )
-        }
+    EclipseMinimalCard {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
