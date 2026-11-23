@@ -1,8 +1,15 @@
 package com.example.data
 
+import com.example.domain.DailyDoseLedger
+import com.example.domain.DeviceAcousticProfile
 import com.example.domain.DeviceTouchSettings
 import com.example.domain.EqProfile
+import com.example.domain.FontScalePreference
+import com.example.domain.FullBackupPayload
 import com.example.domain.ListeningMode
+import com.example.domain.OnboardingChecklistState
+import com.example.domain.OnboardingStep
+import com.example.domain.ProfileAutomationRule
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.EarbudFinish
@@ -20,7 +27,11 @@ interface SettingsRepository {
     val darkScheduleStartHour: Flow<Int>
     val darkScheduleEndHour: Flow<Int>
     val highContrastEnabled: Flow<Boolean>
+    val fontScalePreference: Flow<FontScalePreference>
     val quickStartDismissed: Flow<Boolean>
+    val onboardingState: Flow<OnboardingChecklistState>
+    val automationRules: Flow<List<ProfileAutomationRule>>
+    val linkStabilityGuardEnabled: Flow<Boolean>
     val channelBalance: Flow<Float>
     val careTaskTimestamps: Flow<Map<String, Long>>
     val activeAudioSceneId: Flow<String?>
@@ -37,6 +48,8 @@ interface SettingsRepository {
     val smartChargeGuardEnabled: Flow<Boolean>
     val sleepAutoFadeEnabled: Flow<Boolean>
     val callVoicePresetName: Flow<String>
+    val deviceProfiles: Flow<Map<String, DeviceAcousticProfile>>
+    val dailyDoseLedger: Flow<DailyDoseLedger>
 
     suspend fun setPreferredListeningMode(mode: ListeningMode?)
     suspend fun setDarkThemeEnabled(enabled: Boolean?)
@@ -48,7 +61,16 @@ interface SettingsRepository {
     suspend fun setDarkScheduleEnabled(enabled: Boolean)
     suspend fun setDarkScheduleHours(startHour: Int, endHour: Int)
     suspend fun setHighContrastEnabled(enabled: Boolean)
+    suspend fun setFontScalePreference(scale: FontScalePreference)
     suspend fun setQuickStartDismissed(dismissed: Boolean)
+    suspend fun markOnboardingStepCompleted(step: OnboardingStep)
+    suspend fun setOnboardingCollapsed(collapsed: Boolean)
+    suspend fun setOnboardingDismissed(dismissed: Boolean)
+    suspend fun resetOnboardingChecklist()
+    suspend fun setFitReminderIntervalDays(days: Int)
+    suspend fun recordFitTestTimestamp(epochMs: Long)
+    suspend fun saveAutomationRules(rules: List<ProfileAutomationRule>)
+    suspend fun setLinkStabilityGuardEnabled(enabled: Boolean)
     suspend fun setChannelBalance(balance: Float)
     suspend fun markCareTaskCompleted(taskId: String, timestampMillis: Long)
     suspend fun setActiveAudioSceneId(sceneId: String?)
@@ -66,5 +88,10 @@ interface SettingsRepository {
     suspend fun setSmartChargeGuardEnabled(enabled: Boolean)
     suspend fun setSleepAutoFadeEnabled(enabled: Boolean)
     suspend fun setCallVoicePresetName(presetName: String)
+    suspend fun saveDeviceProfile(profile: DeviceAcousticProfile)
+    suspend fun getDeviceProfile(address: String): DeviceAcousticProfile?
+    suspend fun updateDailyDoseLedger(ledger: DailyDoseLedger)
+    suspend fun exportFullBackupSnapshot(): FullBackupPayload
+    suspend fun applyFullBackup(payload: FullBackupPayload)
     suspend fun clearLocalData()
 }

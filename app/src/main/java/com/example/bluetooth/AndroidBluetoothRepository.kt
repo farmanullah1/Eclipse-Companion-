@@ -1,6 +1,7 @@
 package com.example.bluetooth
 
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -20,6 +21,7 @@ import android.media.AudioManager
 import android.os.Build
 import com.example.bluetooth.protocol.VerifiedEclipseProtocol
 import com.example.bluetooth.protocol.VerifiedEclipseProtocol.toHexString
+import com.example.domain.AudioCodecInfo
 import com.example.domain.BatteryState
 import com.example.domain.ConnectionPhase
 import com.example.domain.DeviceTouchSettings
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,9 +76,18 @@ class AndroidBluetoothRepository(
     private val _signalRssiDbm = MutableStateFlow<Int?>(null)
     override val signalRssiDbm: StateFlow<Int?> = _signalRssiDbm.asStateFlow()
 
+    private val _audioCodecInfo = MutableStateFlow(AudioCodecInfo())
+    override val audioCodecInfo: StateFlow<AudioCodecInfo> = _audioCodecInfo.asStateFlow()
+
+    private val _linkDropoutsCount = MutableStateFlow(0)
+    override val linkDropoutsCount: StateFlow<Int> = _linkDropoutsCount.asStateFlow()
+
     private var activeGatt: BluetoothGatt? = null
+    private var a2dpProxy: BluetoothA2dp? = null
+    private var isUserInitiatedDisconnect = false
     private var scanJob: Job? = null
     private var connectTimeoutJob: Job? = null
+    private var rssiPollingJob: Job? = null
     private var scanCallback: ScanCallback? = null
     private val queue = GattOperationQueue()
 
@@ -91,7 +103,34 @@ class AndroidBluetoothRepository(
     init {
         logDiagnostic("Bluetooth communication layer initialized (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
         registerSystemReceivers()
+        initA2dpProxy()
         checkSystemAudioConnection()
+    }
+
+    private fun initA2dpProxy() {
+        try {
+            bluetoothAdapter?.getProfileProxy(
+                context,
+                object : BluetoothProfile.ServiceListener {
+                    override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+                        if (profile == BluetoothProfile.A2DP && proxy is BluetoothA2dp) {
+                            a2dpProxy = proxy
+                            queryActiveA2dpCodec()
+                        }
+                    }
+
+                    override fun onServiceDisconnected(profile: Int) {
+                        if (profile == BluetoothProfile.A2DP) {
+                            a2dpProxy = null
+                        }
+                    }
+                },
+                BluetoothProfile.A2DP
+            )
+        } catch (se: SecurityException) {
+            logDiagnostic("A2DP profile proxy notice: ${se.message}")
+        } catch (_: Exception) {
+        }
     }
 
     private fun logDiagnostic(message: String) {
@@ -125,7 +164,11 @@ class AndroidBluetoothRepository(
                     }
                     BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                         logDiagnostic("System Bluetooth ACL disconnection detected")
+                        if (!isUserInitiatedDisconnect && _connectionState.value.phase == ConnectionPhase.READY) {
+                            _linkDropoutsCount.update { it + 1 }
+                        }
                         checkSystemAudioConnection()
+                        queryActiveA2dpCodec()
                     }
                 }
             }
@@ -137,10 +180,12 @@ class AndroidBluetoothRepository(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun checkSystemAudioConnection() {
         val isA2dp = audioManager?.isBluetoothA2dpOn == true
         _connectionState.update { it.copy(isAudioConnected = isA2dp) }
         logDiagnostic("Audio media routing status: A2DP=$isA2dp")
+        queryActiveA2dpCodec()
     }
 
     @SuppressLint("MissingPermission")
@@ -303,7 +348,15 @@ class AndroidBluetoothRepository(
             factoryReset = true
         )
         reportedFirmware = "v2.4.1-eclipse-demo"
-        logDiagnostic("Virtual device initialized: L=85%, R=80%, Case=90%, Mode=ANC, EQ=10-Band")
+        _audioCodecInfo.value = AudioCodecInfo(
+            codecName = "AAC",
+            sampleRateHz = 48_000,
+            bitsPerSample = 24,
+            channelMode = "Stereo",
+            isHardwareReported = false,
+            isDemo = true
+        )
+        logDiagnostic("Virtual device initialized: L=85%, R=80%, Case=90%, Mode=ANC, Codec=AAC 48kHz/24-bit")
     }
 
     @SuppressLint("MissingPermission")
@@ -367,8 +420,14 @@ class AndroidBluetoothRepository(
                         logDiagnostic("GATT discoverServices initiated: $started")
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (!isUserInitiatedDisconnect) {
+                        _linkDropoutsCount.update { it + 1 }
+                    }
                     disconnectSync("Device disconnected (status: $status)")
                 } else if (status != BluetoothGatt.GATT_SUCCESS) {
+                    if (!isUserInitiatedDisconnect) {
+                        _linkDropoutsCount.update { it + 1 }
+                    }
                     disconnectSync("Connection failed with GATT error $status")
                 }
             }
@@ -625,6 +684,21 @@ class AndroidBluetoothRepository(
             )
         }
         checkSystemAudioConnection()
+        startRssiPollingLoop()
+    }
+
+    private fun startRssiPollingLoop() {
+        rssiPollingJob?.cancel()
+        rssiPollingJob = coroutineScope.launch {
+            while (isActive) {
+                delay(4_000L)
+                val state = _connectionState.value
+                if (state.phase != ConnectionPhase.READY || state.deviceId == VIRTUAL_DEVICE_ID || activeGatt == null) {
+                    break
+                }
+                refreshSignalStrength()
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -717,6 +791,8 @@ class AndroidBluetoothRepository(
         logDiagnostic("Disconnecting: $reason")
         connectTimeoutJob?.cancel()
         connectTimeoutJob = null
+        rssiPollingJob?.cancel()
+        rssiPollingJob = null
         queue.cancelAll()
         try {
             @SuppressLint("MissingPermission")
@@ -741,6 +817,8 @@ class AndroidBluetoothRepository(
         _discoveredServices.value = emptyList()
         _capabilities.value = ProtocolCapabilities.DEFAULT_UNVERIFIED
         _signalRssiDbm.value = null
+        _audioCodecInfo.value = AudioCodecInfo()
+        isUserInitiatedDisconnect = false
     }
 
     @SuppressLint("MissingPermission")
@@ -756,7 +834,128 @@ class AndroidBluetoothRepository(
         } catch (_: Exception) {}
     }
 
+    override suspend fun refreshAudioCodec() {
+        queryActiveA2dpCodec()
+    }
+
+    override suspend fun refreshLinkTelemetry() {
+        checkSystemAudioConnection()
+        refreshSignalStrength()
+        refreshAudioCodec()
+        if (_connectionState.value.phase == ConnectionPhase.READY &&
+            _connectionState.value.deviceId != VIRTUAL_DEVICE_ID
+        ) {
+            refreshBattery()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    private fun queryActiveA2dpCodec() {
+        val state = _connectionState.value
+        if (state.deviceId == VIRTUAL_DEVICE_ID && state.phase == ConnectionPhase.READY) {
+            _audioCodecInfo.value = AudioCodecInfo(
+                codecName = "AAC",
+                sampleRateHz = 48_000,
+                bitsPerSample = 24,
+                channelMode = "Stereo",
+                isHardwareReported = false,
+                isDemo = true
+            )
+            return
+        }
+        val proxy = a2dpProxy
+        if (proxy == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            if (state.phase == ConnectionPhase.READY) {
+                _audioCodecInfo.value = AudioCodecInfo(
+                    codecName = if (state.isAudioConnected) "Standard A2DP" else "BLE Link",
+                    isHardwareReported = false,
+                    isDemo = false
+                )
+            } else {
+                _audioCodecInfo.value = AudioCodecInfo()
+            }
+            return
+        }
+        try {
+            val connectedDevices = proxy.connectedDevices.orEmpty()
+            val targetDevice = connectedDevices.firstOrNull { it.address == state.deviceId }
+                ?: connectedDevices.firstOrNull()
+            if (targetDevice == null) {
+                _audioCodecInfo.value = if (state.phase == ConnectionPhase.READY) {
+                    AudioCodecInfo(codecName = "BLE Control", isHardwareReported = false, isDemo = false)
+                } else {
+                    AudioCodecInfo()
+                }
+                return
+            }
+            val getCodecStatusMethod = proxy.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java)
+            val codecStatus = getCodecStatusMethod.invoke(proxy, targetDevice)
+            val codecConfig = codecStatus?.javaClass?.getMethod("getCodecConfig")?.invoke(codecStatus)
+            if (codecConfig == null) {
+                _audioCodecInfo.value = AudioCodecInfo(
+                    codecName = "A2DP Active",
+                    isHardwareReported = true,
+                    isDemo = false
+                )
+                return
+            }
+            val cfgClass = codecConfig.javaClass
+            val codecType = (cfgClass.getMethod("getCodecType").invoke(codecConfig) as? Number)?.toInt() ?: -1
+            val sampleRateMask = (cfgClass.getMethod("getSampleRate").invoke(codecConfig) as? Number)?.toInt() ?: 0
+            val bitsPerSampleMask = (cfgClass.getMethod("getBitsPerSample").invoke(codecConfig) as? Number)?.toInt() ?: 0
+            val channelModeMask = (cfgClass.getMethod("getChannelMode").invoke(codecConfig) as? Number)?.toInt() ?: 0
+
+            val codecName = when (codecType) {
+                0 -> "SBC"
+                1 -> "AAC"
+                2 -> "aptX"
+                3 -> "aptX HD"
+                4 -> "LDAC"
+                5 -> "LC3"
+                else -> "A2DP"
+            }
+            val sampleRateHz = when {
+                (sampleRateMask and 0x08) != 0 -> 96_000
+                (sampleRateMask and 0x04) != 0 -> 88_200
+                (sampleRateMask and 0x02) != 0 -> 48_000
+                (sampleRateMask and 0x01) != 0 -> 44_100
+                else -> null
+            }
+            val bitsPerSample = when {
+                (bitsPerSampleMask and 0x04) != 0 -> 32
+                (bitsPerSampleMask and 0x02) != 0 -> 24
+                (bitsPerSampleMask and 0x01) != 0 -> 16
+                else -> null
+            }
+            val channelMode = when {
+                (channelModeMask and 0x02) != 0 -> "Stereo"
+                (channelModeMask and 0x01) != 0 -> "Mono"
+                else -> null
+            }
+            _audioCodecInfo.value = AudioCodecInfo(
+                codecName = codecName,
+                sampleRateHz = sampleRateHz,
+                bitsPerSample = bitsPerSample,
+                channelMode = channelMode,
+                isHardwareReported = true,
+                isDemo = false
+            )
+        } catch (se: SecurityException) {
+            logDiagnostic("Codec status permission notice: ${se.message}")
+        } catch (_: Exception) {
+            if (state.phase == ConnectionPhase.READY) {
+                _audioCodecInfo.value = AudioCodecInfo(
+                    codecName = if (state.isAudioConnected) "Standard A2DP" else "BLE Link",
+                    isHardwareReported = false,
+                    isDemo = false
+                )
+            }
+        }
+    }
+
     override suspend fun disconnect() {
+        isUserInitiatedDisconnect = true
         disconnectSync("User requested disconnect")
     }
 

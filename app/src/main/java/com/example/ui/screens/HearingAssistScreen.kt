@@ -129,7 +129,7 @@ fun HearingAssistScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_hearing_assist),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.HEARING_ASSIST },
         onErrorRecovery = { err ->
             viewModel.performErrorRecovery(

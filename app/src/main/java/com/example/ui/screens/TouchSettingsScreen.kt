@@ -104,7 +104,7 @@ fun TouchSettingsScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_touch_settings),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         trailingIcon = Icons.Default.Refresh,
         trailingContentDescription = "Reset Touch Defaults",
         trailingTestTag = "touch_reset_button",

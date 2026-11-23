@@ -44,6 +44,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -70,14 +72,20 @@ import com.example.audio.AudioRouteInfo
 import com.example.bluetooth.ConnectionState
 import com.example.bluetooth.DiscoveredGattCharacteristic
 import com.example.bluetooth.DiscoveredGattService
+import com.example.domain.AudioCodecInfo
 import com.example.domain.BatteryState
+import com.example.domain.LinkStabilityState
+import com.example.domain.LinkStabilityStatus
 import com.example.domain.ListeningMode
 import com.example.domain.ProtocolCapabilities
+import com.example.ui.components.EclipseCodecBadge
 import com.example.ui.components.EclipseFilterBar
 import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseSectionLabel
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStatusPill
+import com.example.ui.components.EclipseStudioQuickSwitchBar
 import com.example.ui.components.EclipseTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalEclipseColors
@@ -103,6 +111,8 @@ fun DiagnosticsScreen(
     val discoveredServices by viewModel.bluetoothRepository.discoveredServices.collectAsState()
     val routeInfo by viewModel.audioRouteMonitor.routeState.collectAsState()
     val listeningMode by viewModel.bluetoothRepository.currentListeningMode.collectAsState()
+    val audioCodecInfo by viewModel.audioCodecInfo.collectAsState()
+    val linkStabilityState by viewModel.linkStabilityState.collectAsState()
     val clipboardManager = LocalClipboardManager.current
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
@@ -139,6 +149,8 @@ fun DiagnosticsScreen(
             appendLine("Device: ${connectionState.deviceName ?: "Unknown"} (${connectionState.deviceId ?: "None"})")
             appendLine("Phase: ${connectionState.phase}")
             appendLine("A2DP Media Audio: ${connectionState.isAudioConnected}")
+            appendLine("Audio Codec: ${audioCodecInfo.formatSummary()}")
+            appendLine("Link Stability: ${linkStabilityState.status.label} (Guard=${linkStabilityState.guardEnabled}, Drops=${linkStabilityState.dropoutCount}, Recoveries=${linkStabilityState.recoveryCount})")
             appendLine("Reported Battery: L=${batteryState.left.valueOrNull()}%, R=${batteryState.right.valueOrNull()}%")
             appendLine("Discovered Services: ${discoveredServices.size}")
             discoveredServices.forEach { s ->
@@ -162,7 +174,12 @@ fun DiagnosticsScreen(
     ) {
         EclipseTopBar(
             title = stringResource(R.string.title_diagnostics),
-            onBack = { viewModel.navigateTo(AppScreen.HOME) }
+            onBack = { viewModel.navigateBack() }
+        )
+
+        EclipseStudioQuickSwitchBar(
+            currentScreen = AppScreen.DIAGNOSTICS,
+            onSelectStudioTab = { viewModel.navigateStudioTab(it) }
         )
 
         BoxWithConstraints(
@@ -188,7 +205,17 @@ fun DiagnosticsScreen(
                             connectionState = connectionState,
                             batteryState = batteryState,
                             routeInfo = routeInfo,
-                            listeningMode = listeningMode
+                            listeningMode = listeningMode,
+                            codecInfo = audioCodecInfo,
+                            linkStability = linkStabilityState
+                        )
+                        CodecLinkGuardDiagnosticsCard(
+                            codecInfo = audioCodecInfo,
+                            linkStability = linkStabilityState,
+                            borderWidth = eclipseColors.cardBorderWidth,
+                            onToggleGuard = { viewModel.setLinkStabilityGuard(it) },
+                            onRefreshLink = { viewModel.triggerLinkRefresh() },
+                            onReconnect = { viewModel.reconnectLastDevice() }
                         )
                         CommandTesterCard(
                             onSelectMode = {
@@ -246,7 +273,19 @@ fun DiagnosticsScreen(
                             connectionState = connectionState,
                             batteryState = batteryState,
                             routeInfo = routeInfo,
-                            listeningMode = listeningMode
+                            listeningMode = listeningMode,
+                            codecInfo = audioCodecInfo,
+                            linkStability = linkStabilityState
+                        )
+                    }
+                    item {
+                        CodecLinkGuardDiagnosticsCard(
+                            codecInfo = audioCodecInfo,
+                            linkStability = linkStabilityState,
+                            borderWidth = eclipseColors.cardBorderWidth,
+                            onToggleGuard = { viewModel.setLinkStabilityGuard(it) },
+                            onRefreshLink = { viewModel.triggerLinkRefresh() },
+                            onReconnect = { viewModel.reconnectLastDevice() }
                         )
                     }
                     item {
@@ -300,7 +339,9 @@ private fun DeviceIdentityCard(
     connectionState: ConnectionState,
     batteryState: BatteryState,
     routeInfo: AudioRouteInfo,
-    listeningMode: ListeningMode?
+    listeningMode: ListeningMode?,
+    codecInfo: AudioCodecInfo,
+    linkStability: LinkStabilityState
 ) {
     EclipseMinimalCard {
         EclipseSectionLabel(text = stringResource(R.string.diag_identity_title))
@@ -309,6 +350,8 @@ private fun DeviceIdentityCard(
         DiagnosticItem("Device Address", connectionState.deviceId?.let { maskAddress(it) } ?: "None", mono = true)
         DiagnosticItem("Connection Phase", connectionState.phase.name, mono = true)
         DiagnosticItem("Active Media Audio", if (connectionState.isAudioConnected) "A2DP Active" else "Inactive")
+        DiagnosticItem("Negotiated Codec", codecInfo.formatSummary(), mono = true)
+        DiagnosticItem("Link Guard Status", "${linkStability.status.label} (${linkStability.dropoutCount} drops)", mono = true)
         DiagnosticItem("Audio Route", routeInfo.currentRouteName)
         DiagnosticItem("Reported ANC Mode", listeningMode?.displayName ?: "Standby")
         DiagnosticItem(
@@ -317,6 +360,108 @@ private fun DeviceIdentityCard(
             mono = true
         )
         DiagnosticItem("Case Telemetry", batteryState.case.valueOrNull()?.let { "$it%" } ?: "Unavailable (Lid closed)", mono = true)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodecLinkGuardDiagnosticsCard(
+    codecInfo: AudioCodecInfo,
+    linkStability: LinkStabilityState,
+    borderWidth: Dp,
+    onToggleGuard: (Boolean) -> Unit,
+    onRefreshLink: () -> Unit,
+    onReconnect: () -> Unit
+) {
+    EclipseMinimalCard(modifier = Modifier.testTag("diag_codec_link_card")) {
+        EclipseSectionLabel(text = stringResource(R.string.codec_link_title).uppercase())
+        Spacer(modifier = Modifier.height(6.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            EclipseCodecBadge(
+                codecInfo = codecInfo,
+                stabilityStatus = linkStability.status,
+                modifier = Modifier.testTag("diag_codec_badge")
+            )
+            EclipseStatusPill(
+                text = "Drops: ${linkStability.dropoutCount}",
+                mono = true
+            )
+            EclipseStatusPill(
+                text = "Recoveries: ${linkStability.recoveryCount}",
+                mono = true
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = linkStability.summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.link_guard_toggle_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.link_guard_toggle_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = linkStability.guardEnabled,
+                onCheckedChange = onToggleGuard,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.testTag("diag_link_guard_switch")
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            OutlinedButton(
+                onClick = onRefreshLink,
+                enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("diag_refresh_link_button")
+            ) {
+                Text(stringResource(R.string.link_refresh_cta), style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = onReconnect,
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("diag_reconnect_button")
+            ) {
+                Text(stringResource(R.string.link_reconnect_cta), style = MaterialTheme.typography.labelMedium)
+            }
+        }
     }
 }
 

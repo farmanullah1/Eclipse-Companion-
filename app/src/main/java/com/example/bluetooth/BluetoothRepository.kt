@@ -1,5 +1,6 @@
 package com.example.bluetooth
 
+import com.example.domain.AudioCodecInfo
 import com.example.domain.BatteryState
 import com.example.domain.DeviceTouchSettings
 import com.example.domain.EqProfile
@@ -16,6 +17,8 @@ interface BluetoothRepository {
     val diagnosticsLogs: StateFlow<List<String>>
     val discoveredServices: StateFlow<List<DiscoveredGattService>>
     val signalRssiDbm: StateFlow<Int?>
+    val audioCodecInfo: StateFlow<AudioCodecInfo>
+    val linkDropoutsCount: StateFlow<Int>
 
     suspend fun startScan(timeoutMillis: Long = 12_000L)
     suspend fun stopScan()
@@ -23,6 +26,8 @@ interface BluetoothRepository {
     suspend fun disconnect()
     suspend fun refreshBattery(): BatteryState
     suspend fun refreshSignalStrength()
+    suspend fun refreshAudioCodec()
+    suspend fun refreshLinkTelemetry()
     suspend fun setListeningMode(mode: ListeningMode): DeviceCommandResult
     suspend fun setAncTuning(strengthPercent: Int, windReduction: Boolean): DeviceCommandResult
     suspend fun applyEqProfile(profile: EqProfile): DeviceCommandResult

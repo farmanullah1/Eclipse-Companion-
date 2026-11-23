@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night-mode Home Widget Palette -->
+    <color name="widget_surface">#FF17181B</color>
+    <color name="widget_surface_stroke">#FF3A3E48</color>
+    <color name="widget_pill_bg">#FF24262B</color>
+    <color name="widget_btn_inactive_bg">#FF26282E</color>
+    <color name="widget_btn_active_bg">#FF5D5FEF</color>
+    <color name="widget_text_primary">#FFF3F4F6</color>
+    <color name="widget_text_secondary">#FFBDC0C7</color>
+    <color name="widget_accent">#FF818CF8</color>
+    <color name="widget_connected">#FF6EE7B7</color>
+    <color name="widget_on_active">#FFFFFFFF</color>
+</resources>

@@ -1,8 +1,6 @@
 package com.example.viewmodel
 
 import android.app.Application
-import android.content.Context
-import android.media.AudioManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioRouteMonitor
@@ -12,6 +10,7 @@ import com.example.audio.HearingAssistService
 import com.example.audio.HearingAssistSettings
 import com.example.audio.RelaxationSound
 import com.example.audio.SoundToolsEngine
+import com.example.audio.SystemVolumeObserver
 import com.example.audio.ToolMode
 import com.example.bluetooth.AndroidBluetoothRepository
 import com.example.bluetooth.BluetoothRepository
@@ -19,6 +18,7 @@ import com.example.bluetooth.DeviceCommandResult
 import com.example.data.LocalSettingsRepository
 import com.example.data.SettingsRepository
 import com.example.domain.AppError
+import com.example.domain.AudioCodecInfo
 import com.example.domain.AudioScene
 import com.example.domain.BatteryHealthCalculator
 import com.example.domain.BatteryHealthInsights
@@ -26,6 +26,8 @@ import com.example.domain.CallVoicePreset
 import com.example.domain.CareTask
 import com.example.domain.ChannelCheckMode
 import com.example.domain.ConnectionPhase
+import com.example.domain.DailyDoseLedger
+import com.example.domain.DeviceAcousticProfile
 import com.example.domain.DeviceTouchSettings
 import com.example.domain.EarbudSide
 import com.example.domain.EqBand
@@ -33,31 +35,39 @@ import com.example.domain.EqPresetCategory
 import com.example.domain.EqProfile
 import com.example.domain.ErrorScope
 import com.example.domain.ErrorSeverity
+import com.example.domain.FontScalePreference
+import com.example.domain.FullBackupPayload
+import com.example.domain.LinkStabilityState
 import com.example.domain.ListeningMode
+import com.example.domain.OnboardingChecklistState
+import com.example.domain.OnboardingStep
+import com.example.domain.ProfileAutomationRule
 import com.example.domain.RecoveryActionType
-import com.example.domain.SignalQualityCalculator
 import com.example.domain.SignalQualityState
 import com.example.domain.SpatialRoomPreset
 import com.example.domain.SweepChannel
 import com.example.domain.TouchAction
 import com.example.domain.TouchControlBundle
 import com.example.domain.TouchGesture
-import com.example.domain.VolumeHealthCalculator
 import com.example.domain.VolumeHealthSnapshot
+import com.example.sync.CompanionSyncBridge
+import com.example.sync.SurfaceSyncCommand
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.EarbudFinish
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 enum class AppScreen {
     HOME,
@@ -81,6 +91,13 @@ enum class AppScreen {
     CALL_VOICE_STUDIO
 }
 
+sealed interface NavCommand {
+    data class Navigate(val screen: AppScreen) : NavCommand
+    data class SwitchTopLevelTab(val screen: AppScreen) : NavCommand
+    data class SwitchStudioTab(val screen: AppScreen) : NavCommand
+    data object PopBack : NavCommand
+}
+
 data class UserNotification(
     val id: Long = System.currentTimeMillis(),
     val message: String,
@@ -92,12 +109,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val bluetoothRepository: BluetoothRepository = AndroidBluetoothRepository(application, viewModelScope)
     val settingsRepository: SettingsRepository = LocalSettingsRepository(application)
     val audioRouteMonitor = AudioRouteMonitor(application)
+    val systemVolumeObserver = SystemVolumeObserver(application)
     val hearingAssistEngine = HearingAssistEngine(application)
-    val soundToolsEngine = SoundToolsEngine(viewModelScope)
+    val soundToolsEngine = SoundToolsEngine(application, viewModelScope)
     val callMicTestEngine = CallMicTestEngine(application)
 
     private val _currentScreen = MutableStateFlow(AppScreen.HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _navCommands = MutableSharedFlow<NavCommand>(extraBufferCapacity = 16)
+    val navCommands: SharedFlow<NavCommand> = _navCommands.asSharedFlow()
 
     private val _notification = MutableStateFlow<UserNotification?>(null)
     val notification: StateFlow<UserNotification?> = _notification.asStateFlow()
@@ -105,44 +126,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeError = MutableStateFlow<AppError?>(null)
     val activeError: StateFlow<AppError?> = _activeError.asStateFlow()
 
-    private val _eqImportError = MutableStateFlow<String?>(null)
-    val eqImportError: StateFlow<String?> = _eqImportError.asStateFlow()
-
     private val _isModePending = MutableStateFlow(false)
     val isModePending: StateFlow<Boolean> = _isModePending.asStateFlow()
+
+    private val _pendingListeningMode = MutableStateFlow<ListeningMode?>(null)
+    val pendingListeningMode: StateFlow<ListeningMode?> = _pendingListeningMode.asStateFlow()
 
     private var lastAttemptedDeviceId: String? = null
     private var lastRetryCommand: (() -> Unit)? = null
     private var smartGuardAlertedThisSession = false
+    private var manualDisconnectRequested = false
+    private var wasConnectedReady = false
+    private var lastAutoRecoveryAtMs = 0L
 
-    // Editing draft for touch settings
+    val isVirtualDemoActive: StateFlow<Boolean> = bluetoothRepository.connectionState.map {
+        it.deviceId == AndroidBluetoothRepository.VIRTUAL_DEVICE_ID && it.phase == ConnectionPhase.READY
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    private val deviceProfileCoordinator = DeviceProfileCoordinator(
+        settingsRepository = settingsRepository,
+        bluetoothRepository = bluetoothRepository
+    )
+    val rememberedDeviceProfiles: StateFlow<Map<String, DeviceAcousticProfile>> =
+        deviceProfileCoordinator.rememberedDevices
+
+    private val audioTelemetryCoordinator = AudioTelemetryCoordinator(
+        scope = viewModelScope,
+        settingsRepository = settingsRepository,
+        volumeObserver = systemVolumeObserver,
+        audioRouteMonitor = audioRouteMonitor
+    )
+
+    private val automationLinkCoordinator = AutomationLinkCoordinator(
+        scope = viewModelScope,
+        settingsRepository = settingsRepository,
+        bluetoothRepository = bluetoothRepository,
+        isVirtualDemoActive = isVirtualDemoActive
+    )
+
+    private val eqStudioCoordinator = EqStudioCoordinator(
+        scope = viewModelScope,
+        settingsRepository = settingsRepository,
+        bluetoothRepository = bluetoothRepository,
+        onProfileActivated = { snapshotActiveDeviceProfile() },
+        onNotify = { msg, isErr -> showNotification(msg, isError = isErr) }
+    )
+
+    // Exposed EQ states
+    val savedEqProfiles: StateFlow<List<EqProfile>> = eqStudioCoordinator.savedEqProfiles
+    val activeEqProfile: StateFlow<EqProfile> = eqStudioCoordinator.activeEqProfile
+    val eqImportError: StateFlow<String?> = eqStudioCoordinator.eqImportError
+    val isAbBypassActive: StateFlow<Boolean> = eqStudioCoordinator.isAbBypassActive
+
+    // Exposed Automation & Link Quality states
+    val automationRules: StateFlow<List<ProfileAutomationRule>> = automationLinkCoordinator.automationRules
+    val activeAutomationRule: StateFlow<ProfileAutomationRule?> = automationLinkCoordinator.activeAutomationRule
+    val linkStabilityGuardEnabled: StateFlow<Boolean> = automationLinkCoordinator.linkStabilityGuardEnabled
+    val signalQualityState: StateFlow<SignalQualityState> = automationLinkCoordinator.signalQualityState
+    val linkStabilityState: StateFlow<LinkStabilityState> = automationLinkCoordinator.linkStabilityState
+    val audioCodecInfo: StateFlow<AudioCodecInfo> = bluetoothRepository.audioCodecInfo
+
+    // Exposed Volume & Daily Safe-Listening Dose states
+    val systemVolumePercent: StateFlow<Int> = audioTelemetryCoordinator.systemVolumePercent
+    val dailyDoseLedger: StateFlow<DailyDoseLedger> = audioTelemetryCoordinator.dailyDoseLedger
+    val dailyNoiseDosePercent: StateFlow<Int> = audioTelemetryCoordinator.dailyNoiseDosePercent
+    val safeVolumeLimitEnabled: StateFlow<Boolean> = audioTelemetryCoordinator.safeVolumeLimitEnabled
+    val volumeHealthSnapshot: StateFlow<VolumeHealthSnapshot> = audioTelemetryCoordinator.volumeHealthSnapshot
+    val showLoudVolumeBanner: StateFlow<Boolean> = audioTelemetryCoordinator.shouldShowLoudVolumeBanner
+
+    // Touch controls draft
     private val _draftTouchSettings = MutableStateFlow(DeviceTouchSettings())
     val draftTouchSettings: StateFlow<DeviceTouchSettings> = _draftTouchSettings.asStateFlow()
 
-    // Active selected EQ profile being edited/viewed
-    private val _activeEqProfile = MutableStateFlow<EqProfile>(EqProfile.OFFICIAL_MOOD_PRESETS.first())
-    val activeEqProfile: StateFlow<EqProfile> = _activeEqProfile.asStateFlow()
+    val savedTouchSettings = settingsRepository.savedTouchSettings.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        DeviceTouchSettings()
+    )
 
     // Preselected Sound Tool tab (Clean Dust vs Drain Moisture)
-    val selectedSoundTool = MutableStateFlow(com.example.audio.ToolMode.CLEAN_DUST)
-
-    // A/B Comparison state (Curve vs Flat 0 dB)
-    private val _isAbBypassActive = MutableStateFlow(false)
-    val isAbBypassActive: StateFlow<Boolean> = _isAbBypassActive.asStateFlow()
-    private var preBypassProfile: EqProfile? = null
+    val selectedSoundTool = MutableStateFlow(ToolMode.CLEAN_DUST)
 
     // Audio Enhancements (Bass Boost & Spatial Virtualizer)
     private val _bassBoostEnabled = MutableStateFlow(false)
     val bassBoostEnabled: StateFlow<Boolean> = _bassBoostEnabled.asStateFlow()
-    private val _bassBoostLevel = MutableStateFlow(50) // 0..100%
+    private val _bassBoostLevel = MutableStateFlow(50)
     val bassBoostLevel: StateFlow<Int> = _bassBoostLevel.asStateFlow()
 
     private val _virtualizerEnabled = MutableStateFlow(false)
     val virtualizerEnabled: StateFlow<Boolean> = _virtualizerEnabled.asStateFlow()
-    private val _virtualizerLevel = MutableStateFlow(50) // 0..100%
+    private val _virtualizerLevel = MutableStateFlow(50)
     val virtualizerLevel: StateFlow<Int> = _virtualizerLevel.asStateFlow()
 
-    // ANC Fine-Tuning (Strength + Wind-Noise Reduction)
+    // ANC Fine-Tuning
     private val _ancStrengthPercent = MutableStateFlow(85)
     val ancStrengthPercent: StateFlow<Int> = _ancStrengthPercent.asStateFlow()
     private val _windNoiseReductionEnabled = MutableStateFlow(false)
@@ -172,89 +248,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         BatteryHealthCalculator.compute(42, null, null, null, true)
     )
 
-    // Sleep Soundscape Auto Fade-Out
+    // Sleep Soundscape Auto Fade-Out & Call Voice Clarity
     private val _sleepAutoFadeEnabled = MutableStateFlow(true)
     val sleepAutoFadeEnabled: StateFlow<Boolean> = _sleepAutoFadeEnabled.asStateFlow()
-
-    // Dedicated Call Voice Clarity EQ
     private val _activeCallVoicePreset = MutableStateFlow(CallVoicePreset.CRISP_VOICE)
     val activeCallVoicePreset: StateFlow<CallVoicePreset> = _activeCallVoicePreset.asStateFlow()
 
-    // Visual Theme Customization
+    // Visual Theme & Typography Customization
     private val _activeTheme = MutableStateFlow(AppThemeOption.OBSIDIAN)
     val activeTheme: StateFlow<AppThemeOption> = _activeTheme.asStateFlow()
-
     private val _appearanceMode = MutableStateFlow(AppearanceMode.SYSTEM)
     val appearanceMode: StateFlow<AppearanceMode> = _appearanceMode.asStateFlow()
-
     private val _amoledDarkEnabled = MutableStateFlow(false)
     val amoledDarkEnabled: StateFlow<Boolean> = _amoledDarkEnabled.asStateFlow()
-
     private val _dynamicColorEnabled = MutableStateFlow(false)
     val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
-
     private val _earbudFinish = MutableStateFlow(EarbudFinish.AUTO)
     val earbudFinish: StateFlow<EarbudFinish> = _earbudFinish.asStateFlow()
-
     private val _darkScheduleEnabled = MutableStateFlow(false)
     val darkScheduleEnabled: StateFlow<Boolean> = _darkScheduleEnabled.asStateFlow()
-
     private val _darkScheduleStartHour = MutableStateFlow(20)
     val darkScheduleStartHour: StateFlow<Int> = _darkScheduleStartHour.asStateFlow()
-
     private val _darkScheduleEndHour = MutableStateFlow(7)
     val darkScheduleEndHour: StateFlow<Int> = _darkScheduleEndHour.asStateFlow()
-
     private val _highContrastEnabled = MutableStateFlow(false)
     val highContrastEnabled: StateFlow<Boolean> = _highContrastEnabled.asStateFlow()
+    private val _fontScalePreference = MutableStateFlow(FontScalePreference.STANDARD)
+    val fontScalePreference: StateFlow<FontScalePreference> = _fontScalePreference.asStateFlow()
 
+    // Onboarding & Fit Reminders
     private val _quickStartDismissed = MutableStateFlow(false)
     val quickStartDismissed: StateFlow<Boolean> = _quickStartDismissed.asStateFlow()
+    private val _onboardingState = MutableStateFlow(OnboardingChecklistState())
+    val onboardingState: StateFlow<OnboardingChecklistState> = _onboardingState.asStateFlow()
+    private val _fitReminderSnoozed = MutableStateFlow(false)
+    val fitReminderSnoozed: StateFlow<Boolean> = _fitReminderSnoozed.asStateFlow()
 
+    // Active Audio Scene & Pinned Context
     private val _activeAudioScene = MutableStateFlow<AudioScene?>(null)
     val activeAudioScene: StateFlow<AudioScene?> = _activeAudioScene.asStateFlow()
+    private val _activeActivityContext = MutableStateFlow<String?>(null)
+    val activeActivityContext: StateFlow<String?> = _activeActivityContext.asStateFlow()
 
+    // Channel Balance & Tap Latency
     private val _channelBalance = MutableStateFlow(0.0f)
     val channelBalance: StateFlow<Float> = _channelBalance.asStateFlow()
-
     private val _lastTestedChannel = MutableStateFlow<ChannelCheckMode?>(null)
     val lastTestedChannel: StateFlow<ChannelCheckMode?> = _lastTestedChannel.asStateFlow()
-
     private val _latencySamplesMs = MutableStateFlow<List<Int>>(emptyList())
     val latencySamplesMs: StateFlow<List<Int>> = _latencySamplesMs.asStateFlow()
     private val _lastLatencyPulseAtMs = MutableStateFlow(0L)
     val lastLatencyPulseAtMs: StateFlow<Long> = _lastLatencyPulseAtMs.asStateFlow()
 
+    // Care Checklist & Relaxation Timer
     private val _careTaskTimestamps = MutableStateFlow<Map<String, Long>>(emptyMap())
     val careTaskTimestamps: StateFlow<Map<String, Long>> = _careTaskTimestamps.asStateFlow()
-
     private val _selectedRelaxationMinutes = MutableStateFlow(10)
     val selectedRelaxationMinutes: StateFlow<Int> = _selectedRelaxationMinutes.asStateFlow()
-
-    // Hearing Health & Daily Noise Dose
-    private val _dailyNoiseDosePercent = MutableStateFlow(34)
-    val dailyNoiseDosePercent: StateFlow<Int> = _dailyNoiseDosePercent.asStateFlow()
-    private val _safeVolumeLimitEnabled = MutableStateFlow(true)
-    val safeVolumeLimitEnabled: StateFlow<Boolean> = _safeVolumeLimitEnabled.asStateFlow()
-
-    private val _systemVolumePercent = MutableStateFlow(readCurrentMediaVolumePercent())
-    val systemVolumePercent: StateFlow<Int> = _systemVolumePercent.asStateFlow()
-
-    val volumeHealthSnapshot: StateFlow<VolumeHealthSnapshot> = combine(
-        _systemVolumePercent,
-        _dailyNoiseDosePercent,
-        _safeVolumeLimitEnabled
-    ) { volumePct, dosePct, limitOn ->
-        VolumeHealthCalculator.compute(
-            volumePercent = volumePct,
-            dailyDosePercent = dosePct,
-            safeLimitEnabled = limitOn
-        )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        VolumeHealthCalculator.compute(readCurrentMediaVolumePercent(), 34, true)
-    )
 
     // Spatial Audio Soundstage Studio
     private val _spatialAudioEnabled = MutableStateFlow(false)
@@ -266,23 +316,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _spatialWarmth = MutableStateFlow(40)
     val spatialWarmth: StateFlow<Int> = _spatialWarmth.asStateFlow()
 
-    // Ear Tip Fit Test Result (Left, Right) and Progress
+    // Ear Tip Fit Test
     private val _fitTestResult = MutableStateFlow<Pair<Boolean, Boolean>?>(null)
     val fitTestResult: StateFlow<Pair<Boolean, Boolean>?> = _fitTestResult.asStateFlow()
     private val _fitTestProgress = MutableStateFlow(0f)
     val fitTestProgress: StateFlow<Float> = _fitTestProgress.asStateFlow()
-
-    val savedEqProfiles = settingsRepository.savedEqProfiles.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        EqProfile.OFFICIAL_MOOD_PRESETS + EqProfile.OFFICIAL_ARTIST_PRESETS + EqProfile.DEFAULT_CUSTOM_PRESETS
-    )
-
-    val savedTouchSettings = settingsRepository.savedTouchSettings.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        DeviceTouchSettings()
-    )
 
     init {
         viewModelScope.launch { settingsRepository.appTheme.collect { _activeTheme.value = it } }
@@ -294,7 +332,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.darkScheduleStartHour.collect { _darkScheduleStartHour.value = it } }
         viewModelScope.launch { settingsRepository.darkScheduleEndHour.collect { _darkScheduleEndHour.value = it } }
         viewModelScope.launch { settingsRepository.highContrastEnabled.collect { _highContrastEnabled.value = it } }
+        viewModelScope.launch { settingsRepository.fontScalePreference.collect { _fontScalePreference.value = it } }
         viewModelScope.launch { settingsRepository.quickStartDismissed.collect { _quickStartDismissed.value = it } }
+        viewModelScope.launch { settingsRepository.onboardingState.collect { _onboardingState.value = it } }
+        viewModelScope.launch {
+            settingsRepository.automationRules.collect { automationLinkCoordinator.updateStoredRules(it) }
+        }
+        viewModelScope.launch {
+            settingsRepository.linkStabilityGuardEnabled.collect {
+                automationLinkCoordinator.updateLinkGuardEnabled(it)
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.deviceProfiles.collect { deviceProfileCoordinator.updateStoredProfiles(it) }
+        }
         viewModelScope.launch { settingsRepository.channelBalance.collect { _channelBalance.value = it } }
         viewModelScope.launch { settingsRepository.careTaskTimestamps.collect { _careTaskTimestamps.value = it } }
         viewModelScope.launch { settingsRepository.ancStrengthPercent.collect { _ancStrengthPercent.value = it } }
@@ -304,41 +355,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.sleepAutoFadeEnabled.collect { _sleepAutoFadeEnabled.value = it } }
         viewModelScope.launch {
             settingsRepository.callVoicePresetName.collect { savedName ->
-                val matched = CallVoicePreset.entries.firstOrNull { it.name == savedName }
-                if (matched != null) _activeCallVoicePreset.value = matched
+                CallVoicePreset.entries.firstOrNull { it.name == savedName }?.let { _activeCallVoicePreset.value = it }
             }
         }
         viewModelScope.launch {
             settingsRepository.activeAudioSceneId.collect { savedId ->
-                _activeAudioScene.value = savedId?.let { id ->
-                    AudioScene.entries.firstOrNull { it.name == id }
-                }
+                _activeAudioScene.value = savedId?.let { id -> AudioScene.entries.firstOrNull { it.name == id } }
             }
         }
-
-        // Sync active EQ profile ID from settings
         viewModelScope.launch {
-            combine(settingsRepository.activeEqProfileId, savedEqProfiles) { activeId, profiles ->
-                profiles.find { it.id == activeId } ?: profiles.firstOrNull()
-            }.collect { matched ->
-                if (matched != null) {
-                    _activeEqProfile.value = matched
-                }
-            }
+            savedTouchSettings.collect { _draftTouchSettings.value = it }
         }
 
-        // Initialize draft touch settings from saved
-        viewModelScope.launch {
-            savedTouchSettings.collect { saved ->
-                _draftTouchSettings.value = saved
-            }
-        }
-
-        // Watch BLE connection errors to surface structured inline error & recovery
+        // Connection lifecycle, per-earbud profile memory hydration & link dropout recovery
         viewModelScope.launch {
             bluetoothRepository.connectionState.collect { conn ->
                 when (conn.phase) {
                     ConnectionPhase.ERROR -> {
+                        wasConnectedReady = false
+                        deviceProfileCoordinator.clearSessionHydration()
                         val msg = conn.message ?: "Unable to connect to earbuds."
                         val needsPermission = msg.contains("permission", ignoreCase = true)
                         reportError(
@@ -355,16 +390,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ConnectionPhase.READY -> {
                         clearError(ErrorScope.SCAN)
                         smartGuardAlertedThisSession = false
+                        wasConnectedReady = true
+                        manualDisconnectRequested = false
+                        settingsRepository.markOnboardingStepCompleted(OnboardingStep.PAIR_OR_DEMO)
+                        bluetoothRepository.refreshAudioCodec()
+
+                        val hydrated = deviceProfileCoordinator.hydrateForConnectedDevice(
+                            rawAddress = conn.deviceId,
+                            deviceName = conn.deviceName,
+                            availableEqProfiles = savedEqProfiles.value,
+                            fallbackMode = bluetoothRepository.currentListeningMode.value ?: ListeningMode.ANC,
+                            fallbackAncStrength = _ancStrengthPercent.value,
+                            fallbackWind = _windNoiseReductionEnabled.value,
+                            fallbackEqId = activeEqProfile.value.id,
+                            fallbackFinish = _earbudFinish.value,
+                            onApplyHydrated = { saved ->
+                                _ancStrengthPercent.value = saved.ancStrengthPercent
+                                _windNoiseReductionEnabled.value = saved.windNoiseReduction
+                                _earbudFinish.value = saved.earbudFinish
+                                savedEqProfiles.value.firstOrNull { it.id == saved.eqProfileId }?.let { eq ->
+                                    eqStudioCoordinator.setActiveProfileDirect(eq)
+                                }
+                            }
+                        )
+                        if (hydrated != null) {
+                            showNotification("Loaded saved profile for ${hydrated.deviceName} (${hydrated.listeningMode.displayName})")
+                        }
+                        evaluateAndApplyAutomationRule()
                     }
                     ConnectionPhase.DISCONNECTED -> {
                         smartGuardAlertedThisSession = false
+                        deviceProfileCoordinator.clearSessionHydration()
+                        val droppedUnexpectedly = wasConnectedReady && !manualDisconnectRequested
+                        wasConnectedReady = false
+                        manualDisconnectRequested = false
+                        automationLinkCoordinator.clearActiveRule()
+                        if (droppedUnexpectedly && linkStabilityGuardEnabled.value) {
+                            val target = lastAttemptedDeviceId
+                            val now = System.currentTimeMillis()
+                            if (target != null && target != AndroidBluetoothRepository.VIRTUAL_DEVICE_ID && now - lastAutoRecoveryAtMs > 15_000L) {
+                                lastAutoRecoveryAtMs = now
+                                automationLinkCoordinator.triggerUnexpectedDropoutRecovery(target) {
+                                    showNotification("Link Guard: Unexpected drop detected — attempting reconnect…")
+                                }
+                            }
+                        }
                     }
                     else -> Unit
                 }
             }
         }
 
-        // Watch Smart Charge Guard threshold when connected
+        // Smart Charge Guard threshold monitor
         viewModelScope.launch {
             combine(batteryHealthInsights, bluetoothRepository.connectionState) { insights, conn ->
                 insights.smartChargeGuardTriggered to (conn.phase == ConnectionPhase.READY)
@@ -376,7 +453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Surface engine audio errors inline
+        // Inline engine errors
         viewModelScope.launch {
             soundToolsEngine.errorMessage.collect { msg ->
                 if (!msg.isNullOrBlank()) {
@@ -428,15 +505,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Keep home screen widget & Quick Settings tile synced with live telemetry
+        // Widget & Quick Settings Tile commands
+        viewModelScope.launch {
+            CompanionSyncBridge.commands.collect { cmd ->
+                when (cmd) {
+                    is SurfaceSyncCommand.SetListeningMode -> {
+                        automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
+                        selectListeningMode(cmd.mode)
+                    }
+                    is SurfaceSyncCommand.ApplyScene -> {
+                        automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
+                        applyAudioScene(cmd.scene)
+                    }
+                    is SurfaceSyncCommand.RequestRefresh -> triggerLinkRefresh()
+                }
+            }
+        }
+
+        // Keep widget & Quick Settings tile synced with live telemetry
         viewModelScope.launch {
             combine(
-                bluetoothRepository.connectionState,
-                bluetoothRepository.batteryState,
-                bluetoothRepository.currentListeningMode
-            ) { conn, batt, mode ->
-                Triple(conn, batt, mode)
-            }.collect { (conn, batt, mode) ->
+                combine(
+                    bluetoothRepository.connectionState,
+                    bluetoothRepository.batteryState,
+                    bluetoothRepository.currentListeningMode
+                ) { conn, batt, mode -> Triple(conn, batt, mode) },
+                combine(
+                    _activeAudioScene,
+                    activeEqProfile,
+                    audioCodecInfo,
+                    signalQualityState
+                ) { scene, eq, codec, sig -> listOf(scene, eq, codec, sig) }
+            ) { (conn, batt, mode), extras ->
+                val scene = extras[0] as? AudioScene
+                val eq = extras[1] as EqProfile
+                val codec = extras[2] as AudioCodecInfo
+                val sig = extras[3] as SignalQualityState
                 com.example.widget.EclipseAppWidgetProvider.syncFromApp(
                     context = getApplication(),
                     isConnected = conn.phase == ConnectionPhase.READY,
@@ -444,65 +548,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     leftBattery = batt.left.valueOrNull(),
                     rightBattery = batt.right.valueOrNull(),
                     caseBattery = batt.case.valueOrNull(),
-                    activeModeName = mode?.name
+                    activeModeName = mode?.name,
+                    isVirtualDemo = conn.deviceId == AndroidBluetoothRepository.VIRTUAL_DEVICE_ID &&
+                        conn.phase == ConnectionPhase.READY,
+                    activeSceneName = scene?.name,
+                    eqName = eq.name,
+                    codecLabel = codec.codecName,
+                    signalLabel = sig.band.label
                 )
-            }
+            }.collect {}
         }
-        // Poll RSSI signal quality and media volume safely while connected
+
+        // Periodic dose ticking, A2DP codec refresh & automation evaluation (RSSI now polls directly inside AndroidBluetoothRepository)
         viewModelScope.launch {
             while (isActive) {
-                refreshSystemVolume()
-                if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
-                    bluetoothRepository.refreshSignalStrength()
+                val isReady = bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY
+                audioTelemetryCoordinator.refreshVolumeNow()
+                audioTelemetryCoordinator.tickDailyDose(isConnectedReady = isReady)
+                if (isReady) {
+                    bluetoothRepository.refreshAudioCodec()
+                    evaluateAndApplyAutomationRule()
                 }
                 delay(4_500L)
             }
         }
     }
 
-    private fun readCurrentMediaVolumePercent(): Int {
-        return try {
-            val am = getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 55
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            if (maxVol <= 0) return 55
-            val current = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            ((current.toFloat() / maxVol.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
-        } catch (_: Exception) {
-            55
-        }
-    }
-
-    fun refreshSystemVolume() {
-        _systemVolumePercent.value = readCurrentMediaVolumePercent()
-    }
-
-    fun syncListeningModeFromSystem() {
-        refreshSystemVolume()
-        val prefs = getApplication<Application>().getSharedPreferences(
-            com.example.widget.EclipseAppWidgetProvider.PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
-        val systemModeName = prefs.getString(com.example.widget.EclipseAppWidgetProvider.KEY_ACTIVE_MODE, null)
-            ?: return
-        val targetMode = try { ListeningMode.valueOf(systemModeName) } catch (_: Exception) { null } ?: return
-        val currentMode = bluetoothRepository.currentListeningMode.value
-        val isReady = bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY
-        if (isReady && currentMode != null && currentMode != targetMode) {
-            selectListeningMode(targetMode)
-        }
-    }
-
+    // Navigation API (backed by MainActivity NavController + Predictive Back)
     fun navigateTo(screen: AppScreen) {
-        if (screen != AppScreen.CALL_VOICE_STUDIO) {
+        cleanupTransientAudioOnLeave(screen)
+        _navCommands.tryEmit(NavCommand.Navigate(screen))
+    }
+
+    fun navigateTopLevelTab(screen: AppScreen) {
+        cleanupTransientAudioOnLeave(screen)
+        _navCommands.tryEmit(NavCommand.SwitchTopLevelTab(screen))
+    }
+
+    fun navigateStudioTab(screen: AppScreen) {
+        cleanupTransientAudioOnLeave(screen)
+        _navCommands.tryEmit(NavCommand.SwitchStudioTab(screen))
+    }
+
+    fun navigateBack() {
+        soundToolsEngine.stop()
+        callMicTestEngine.stop()
+        _navCommands.tryEmit(NavCommand.PopBack)
+    }
+
+    fun onScreenEntered(screen: AppScreen) {
+        cleanupTransientAudioOnLeave(screen)
+        _currentScreen.value = screen
+    }
+
+    private fun cleanupTransientAudioOnLeave(targetScreen: AppScreen) {
+        if (targetScreen != AppScreen.CALL_VOICE_STUDIO) {
             callMicTestEngine.stop()
         }
-        if (_currentScreen.value == AppScreen.CHANNEL_LATENCY && screen != AppScreen.CHANNEL_LATENCY) {
+        if (_currentScreen.value == AppScreen.CHANNEL_LATENCY && targetScreen != AppScreen.CHANNEL_LATENCY) {
             val mode = soundToolsEngine.currentMode.value
             if (mode == ToolMode.FREQUENCY_SWEEP || mode == ToolMode.CHANNEL_CHECK) {
                 soundToolsEngine.stop()
             }
         }
-        _currentScreen.value = screen
+    }
+
+    fun refreshSystemVolume() {
+        audioTelemetryCoordinator.refreshVolumeNow()
+    }
+
+    fun capMediaVolumeToSafeLevel() {
+        val resulting = audioTelemetryCoordinator.capVolumeToSafeLevel(70)
+        showNotification("Media volume capped safely at $resulting% (WHO comfort threshold)")
+    }
+
+    fun dismissLoudVolumeWarning() {
+        audioTelemetryCoordinator.dismissLoudVolumeBanner()
+    }
+
+    fun syncListeningModeFromSystem() {
+        audioTelemetryCoordinator.refreshVolumeNow()
+        val ctx = getApplication<Application>()
+        if (CompanionSyncBridge.hasPendingSurfaceSync(ctx)) {
+            val snap = CompanionSyncBridge.readSnapshot(ctx)
+            CompanionSyncBridge.clearPendingSurfaceSync(ctx)
+            val isReady = bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY
+            if (isReady) {
+                val currentMode = bluetoothRepository.currentListeningMode.value
+                if (snap.activeScene != null && snap.activeScene != _activeAudioScene.value) {
+                    applyAudioScene(snap.activeScene)
+                } else if (currentMode != snap.activeMode) {
+                    selectListeningMode(snap.activeMode)
+                }
+            }
+        }
+        if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
+            viewModelScope.launch {
+                bluetoothRepository.refreshAudioCodec()
+                evaluateAndApplyAutomationRule()
+            }
+        }
     }
 
     fun stopForegroundAudioMonitors() {
@@ -531,9 +676,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         callMicTestEngine.clearError()
     }
 
-    fun clearEqImportError() {
-        _eqImportError.value = null
-    }
+    fun clearEqImportError() = eqStudioCoordinator.clearEqImportError()
 
     fun performErrorRecovery(
         error: AppError,
@@ -560,6 +703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Scanning & Pairing
     fun startBleScan() {
         clearError(ErrorScope.SCAN)
         if (!bluetoothRepository.isBluetoothEnabled()) {
@@ -575,36 +719,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        viewModelScope.launch {
-            bluetoothRepository.startScan()
-        }
+        viewModelScope.launch { bluetoothRepository.startScan() }
     }
 
     fun stopBleScan() {
-        viewModelScope.launch {
-            bluetoothRepository.stopScan()
-        }
+        viewModelScope.launch { bluetoothRepository.stopScan() }
     }
-
-    val isVirtualDemoActive: StateFlow<Boolean> = bluetoothRepository.connectionState.map {
-        it.deviceId == AndroidBluetoothRepository.VIRTUAL_DEVICE_ID && it.phase == ConnectionPhase.READY
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    val signalQualityState: StateFlow<SignalQualityState> = combine(
-        bluetoothRepository.signalRssiDbm,
-        bluetoothRepository.connectionState,
-        isVirtualDemoActive
-    ) { rssi, conn, isVirtual ->
-        SignalQualityCalculator.evaluate(
-            rssiDbm = rssi,
-            isConnected = conn.phase == ConnectionPhase.READY,
-            isVirtualDemo = isVirtual
-        )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        SignalQualityCalculator.evaluate(null, isConnected = false, isVirtualDemo = false)
-    )
 
     fun connectDevice(deviceId: String) {
         val cleaned = deviceId.trim()
@@ -642,7 +762,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val state = bluetoothRepository.connectionState.value
             if (state.phase != ConnectionPhase.ERROR && state.phase != ConnectionPhase.DISCONNECTED) {
                 settingsRepository.setLastConnectedDevice(cleaned, state.deviceName ?: "Ronin Eclipse")
-                _currentScreen.value = AppScreen.HOME
+                navigateTopLevelTab(AppScreen.HOME)
             } else {
                 reportError(
                     AppError(
@@ -668,19 +788,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AndroidBluetoothRepository.VIRTUAL_DEVICE_NAME
             )
             showNotification("Connected to Virtual Ronin Eclipse (Emulator Test Mode)")
-            _currentScreen.value = AppScreen.HOME
+            navigateTopLevelTab(AppScreen.HOME)
         }
     }
 
     fun disconnectDevice() {
+        manualDisconnectRequested = true
         viewModelScope.launch {
             bluetoothRepository.disconnect()
             showNotification("Disconnected from earbuds")
         }
     }
-
-    private val _pendingListeningMode = MutableStateFlow<ListeningMode?>(null)
-    val pendingListeningMode: StateFlow<ListeningMode?> = _pendingListeningMode.asStateFlow()
 
     fun refreshBattery() {
         if (bluetoothRepository.connectionState.value.phase != ConnectionPhase.READY) {
@@ -695,6 +813,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectListeningMode(mode: ListeningMode) {
         if (_isModePending.value) return
+        automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
         lastRetryCommand = { selectListeningMode(mode) }
         viewModelScope.launch {
             _isModePending.value = true
@@ -703,6 +822,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is DeviceCommandResult.Confirmed -> {
                     clearError(ErrorScope.HOME)
                     settingsRepository.setPreferredListeningMode(mode)
+                    snapshotActiveDeviceProfile()
                     showNotification(res.description)
                 }
                 is DeviceCommandResult.Rejected -> {
@@ -718,19 +838,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     showNotification(res.reason, isError = true)
                 }
-                is DeviceCommandResult.Unsupported -> {
-                    showNotification(res.reason, isError = true)
-                }
-                is DeviceCommandResult.SentButUnconfirmed -> {
-                    showNotification(res.description)
-                }
+                is DeviceCommandResult.Unsupported -> showNotification(res.reason, isError = true)
+                is DeviceCommandResult.SentButUnconfirmed -> showNotification(res.description)
             }
             _isModePending.value = false
             _pendingListeningMode.value = null
         }
     }
 
-    // ANC Strength & Wind-Noise Reduction
     fun setAncTuning(strengthPercent: Int, windReduction: Boolean) {
         val clamped = strengthPercent.coerceIn(25, 100)
         _ancStrengthPercent.value = clamped
@@ -739,6 +854,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.setAncStrengthPercent(clamped)
             settingsRepository.setWindNoiseReductionEnabled(windReduction)
+            snapshotActiveDeviceProfile()
             if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
                 when (val res = bluetoothRepository.setAncTuning(clamped, windReduction)) {
                     is DeviceCommandResult.Confirmed -> showNotification(res.description)
@@ -773,137 +889,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Independent EQ band editing
-    fun updateActiveEqBand(centerHz: Int, gainDb: Float) {
-        val current = _activeEqProfile.value
-        val updated = current.updateBand(centerHz, gainDb)
-        _activeEqProfile.value = updated
-        viewModelScope.launch {
-            if (updated.isUserEditable) {
-                settingsRepository.saveEqProfile(updated)
-            }
-            bluetoothRepository.applyEqProfile(updated)
-        }
-    }
+    // EQ Delegates
+    fun updateActiveEqBand(centerHz: Int, gainDb: Float) = eqStudioCoordinator.updateActiveEqBand(centerHz, gainDb)
+    fun selectEqProfile(profile: EqProfile) = eqStudioCoordinator.selectEqProfile(profile)
+    fun resetActiveEqProfile() = eqStudioCoordinator.resetActiveEqProfile()
+    fun saveCustomEqProfile(name: String) = eqStudioCoordinator.saveCustomEqProfile(name)
+    fun deleteCustomEqProfile(profileId: String) = eqStudioCoordinator.deleteCustomEqProfile(profileId)
+    fun duplicateEqProfile(profile: EqProfile) = eqStudioCoordinator.duplicateEqProfile(profile)
+    fun renameCustomEqProfile(profileId: String, newName: String) = eqStudioCoordinator.renameCustomEqProfile(profileId, newName)
+    fun toggleAbBypass() = eqStudioCoordinator.toggleAbBypass()
+    fun applyHearingTestCompensation(testResults: Map<Int, Float>) = eqStudioCoordinator.applyHearingTestCompensation(testResults)
 
-    fun selectEqProfile(profile: EqProfile) {
-        _activeEqProfile.value = profile
-        viewModelScope.launch {
-            settingsRepository.setActiveEqProfileId(profile.id)
-            bluetoothRepository.applyEqProfile(profile)
-            showNotification("EQ '${profile.name}' selected")
-        }
-    }
-
-    fun resetActiveEqProfile() {
-        val current = _activeEqProfile.value
-        val flat = current.copy(bands = EqProfile.FREQUENCIES.map { EqBand(it, 0.0f) })
-        _activeEqProfile.value = flat
-        viewModelScope.launch {
-            if (flat.isUserEditable) {
-                settingsRepository.saveEqProfile(flat)
-            }
-            bluetoothRepository.applyEqProfile(flat)
-            showNotification("EQ profile reset to flat")
-        }
-    }
-
-    fun saveCustomEqProfile(name: String) {
-        val cleaned = name.trim()
-        if (cleaned.isEmpty()) {
-            showNotification("Please enter a preset name", isError = true)
-            return
-        }
-        val safeName = cleaned.take(32)
-        val currentBands = _activeEqProfile.value.bands
-        val customId = "custom_${System.currentTimeMillis()}"
-        val newProfile = EqProfile(
-            id = customId,
-            name = safeName,
-            category = EqPresetCategory.CUSTOM,
-            bands = currentBands,
-            isUserEditable = true
-        )
-        viewModelScope.launch {
-            settingsRepository.saveEqProfile(newProfile)
-            settingsRepository.setActiveEqProfileId(newProfile.id)
-            _activeEqProfile.value = newProfile
-            bluetoothRepository.applyEqProfile(newProfile)
-            showNotification("Saved '${newProfile.name}' as custom preset")
-        }
-    }
-
-    fun deleteCustomEqProfile(profileId: String) {
-        viewModelScope.launch {
-            settingsRepository.deleteEqProfile(profileId)
-            if (_activeEqProfile.value.id == profileId) {
-                val fallback = EqProfile.DEFAULT_PROFILE
-                _activeEqProfile.value = fallback
-                settingsRepository.setActiveEqProfileId(fallback.id)
-                bluetoothRepository.applyEqProfile(fallback)
-            }
-            showNotification("Custom preset deleted")
-        }
-    }
-
-    fun duplicateEqProfile(profile: EqProfile) {
-        val copyName = "${profile.name} Copy".take(32)
-        val duplicated = EqProfile(
-            id = "custom_copy_${System.currentTimeMillis()}",
-            name = copyName,
-            category = EqPresetCategory.CUSTOM,
-            bands = profile.bands.map { it.copy() },
-            isUserEditable = true
-        )
-        viewModelScope.launch {
-            settingsRepository.saveEqProfile(duplicated)
-            settingsRepository.setActiveEqProfileId(duplicated.id)
-            _activeEqProfile.value = duplicated
-            bluetoothRepository.applyEqProfile(duplicated)
-            showNotification("Duplicated '${profile.name}' to Custom presets")
-        }
-    }
-
-    fun renameCustomEqProfile(profileId: String, newName: String) {
-        val cleaned = newName.trim().take(32)
-        if (cleaned.isEmpty()) {
-            showNotification("Preset name cannot be blank", isError = true)
-            return
-        }
-        viewModelScope.launch {
-            settingsRepository.renameEqProfile(profileId, cleaned)
-            if (_activeEqProfile.value.id == profileId) {
-                _activeEqProfile.value = _activeEqProfile.value.copy(name = cleaned)
-            }
-            showNotification("Renamed preset to '$cleaned'")
-        }
-    }
-
-    // A/B Comparison Bypass Toggle
-    fun toggleAbBypass() {
-        if (_isAbBypassActive.value) {
-            preBypassProfile?.let { saved ->
-                _activeEqProfile.value = saved
-                viewModelScope.launch {
-                    bluetoothRepository.applyEqProfile(saved)
-                }
-            }
-            _isAbBypassActive.value = false
-            showNotification("A/B: Restored custom EQ curve")
-        } else {
-            val current = _activeEqProfile.value
-            preBypassProfile = current
-            val flat = current.copy(bands = EqProfile.FREQUENCIES.map { EqBand(it, 0.0f) })
-            _activeEqProfile.value = flat
-            _isAbBypassActive.value = true
-            viewModelScope.launch {
-                bluetoothRepository.applyEqProfile(flat)
-            }
-            showNotification("A/B: Comparing against Flat (0 dB)")
-        }
-    }
-
-    // Bass Boost & Spatial Virtualizer Controls
     fun setBassBoost(enabled: Boolean, level: Int = _bassBoostLevel.value) {
         _bassBoostEnabled.value = enabled
         _bassBoostLevel.value = level.coerceIn(0, 100)
@@ -916,41 +912,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showNotification(if (enabled) "Spatial Virtualizer active ($level%)" else "Virtualizer disabled")
     }
 
-    // Hearing Calibration Engine Integration
     fun playHearingTone(freqHz: Double, amp: Float) {
         soundToolsEngine.playHearingTestTone(freqHz = freqHz, amplitude = amp, durationMs = 500)
     }
 
     fun stopHearingTone() {
         soundToolsEngine.stop()
-    }
-
-    fun applyHearingTestCompensation(testResults: Map<Int, Float>) {
-        val baseFrequencies = EqProfile.FREQUENCIES
-        val compensatedBands = baseFrequencies.map { hz ->
-            val closestTestedHz = testResults.keys.minByOrNull { Math.abs(it - hz) } ?: 1000
-            val thresholdFraction = testResults[closestTestedHz] ?: 0.5f
-            val delta = (thresholdFraction - 0.15f) / 0.35f
-            val gain = (delta * 6.0f).coerceIn(-3.0f, 7.5f)
-            val roundedGain = Math.round(gain * 2) / 2.0f
-            EqBand(hz, roundedGain)
-        }
-
-        val customProfile = EqProfile(
-            id = "hearing_calibrated_${System.currentTimeMillis()}",
-            name = "Personal Hearing Curve",
-            category = EqPresetCategory.CUSTOM,
-            bands = compensatedBands,
-            isUserEditable = true
-        )
-
-        viewModelScope.launch {
-            settingsRepository.saveEqProfile(customProfile)
-            settingsRepository.setActiveEqProfileId(customProfile.id)
-            _activeEqProfile.value = customProfile
-            bluetoothRepository.applyEqProfile(customProfile)
-            showNotification("Calibrated EQ applied & saved to presets!")
-        }
     }
 
     // Touch controls draft & apply
@@ -971,16 +938,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastAppliedTimestamp = System.currentTimeMillis()
             )
             settingsRepository.saveTouchSettings(toSave)
+            settingsRepository.markOnboardingStepCompleted(OnboardingStep.TOUCH_OR_GUARD)
             when (val res = bluetoothRepository.applyTouchSettings(toSave)) {
-                is DeviceCommandResult.Confirmed -> {
-                    showNotification("Touch settings applied to Ronin Eclipse")
-                }
-                is DeviceCommandResult.Rejected -> {
-                    showNotification("Device rejected touch settings: ${res.reason}", isError = true)
-                }
-                else -> {
-                    showNotification("Touch settings saved locally")
-                }
+                is DeviceCommandResult.Confirmed -> showNotification("Touch settings applied to Ronin Eclipse")
+                is DeviceCommandResult.Rejected -> showNotification("Device rejected touch settings: ${res.reason}", isError = true)
+                else -> showNotification("Touch settings saved locally")
             }
         }
     }
@@ -1053,9 +1015,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startCallMicTest(): Boolean {
         clearError(ErrorScope.CALL_VOICE)
         val started = callMicTestEngine.start()
-        if (started) {
-            showNotification("Microphone test running")
-        }
+        if (started) showNotification("Microphone test running")
         return started
     }
 
@@ -1081,38 +1041,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _smartChargeGuardEnabled.value = enabled
         viewModelScope.launch {
             settingsRepository.setSmartChargeGuardEnabled(enabled)
+            if (enabled) settingsRepository.markOnboardingStepCompleted(OnboardingStep.TOUCH_OR_GUARD)
         }
         showNotification(if (enabled) "80% Smart Charge Guard enabled" else "80% Smart Charge Guard paused")
     }
 
-    // Sound tools & Relaxation with Sleep Auto Fade-Out
+    // Sound tools & Relaxation
     fun startCleanDust() {
         clearError(ErrorScope.AUDIO_TOOLS)
         soundToolsEngine.startCleanDust(15)
-        showNotification("Dust cleaning vibration pulse started")
+        if (soundToolsEngine.errorMessage.value == null) {
+            showNotification("Dust cleaning vibration pulse started")
+        }
     }
 
     fun startDrainMoisture() {
         clearError(ErrorScope.AUDIO_TOOLS)
         soundToolsEngine.startDrainMoisture(15)
-        showNotification("Moisture drainage pulse started")
+        if (soundToolsEngine.errorMessage.value == null) {
+            showNotification("Moisture drainage pulse started")
+        }
     }
 
     fun setSleepAutoFadeEnabled(enabled: Boolean) {
         _sleepAutoFadeEnabled.value = enabled
-        viewModelScope.launch {
-            settingsRepository.setSleepAutoFadeEnabled(enabled)
-        }
-        showNotification(
-            if (enabled) "Gentle 30s sleep fade-out enabled"
-            else "Auto fade-out disabled"
-        )
+        viewModelScope.launch { settingsRepository.setSleepAutoFadeEnabled(enabled) }
+        showNotification(if (enabled) "Gentle 30s sleep fade-out enabled" else "Auto fade-out disabled")
     }
 
     fun setRelaxationDuration(minutes: Int) {
         val clamped = minutes.coerceIn(1, 60)
         _selectedRelaxationMinutes.value = clamped
-        if (soundToolsEngine.currentMode.value == com.example.audio.ToolMode.RELAXATION) {
+        if (soundToolsEngine.currentMode.value == ToolMode.RELAXATION) {
             soundToolsEngine.startRelaxation(
                 sound = soundToolsEngine.activeRelaxationSound.value,
                 durationMinutes = clamped,
@@ -1129,7 +1089,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             durationMinutes = durationMinutes,
             autoFadeOut = _sleepAutoFadeEnabled.value
         )
-        showNotification("Playing ${sound.displayName} (${durationMinutes}m)")
+        if (soundToolsEngine.errorMessage.value == null) {
+            showNotification("Playing ${sound.displayName} (${durationMinutes}m)")
+        }
     }
 
     fun stopSoundTool() {
@@ -1137,7 +1099,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showNotification("Audio stopped")
     }
 
-    // Theme & appearance selection (persisted)
+    // Theme & Appearance
     fun setTheme(theme: AppThemeOption) {
         _activeTheme.value = theme
         viewModelScope.launch { settingsRepository.setAppTheme(theme) }
@@ -1164,7 +1126,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEarbudFinish(finish: EarbudFinish) {
         _earbudFinish.value = finish
-        viewModelScope.launch { settingsRepository.setEarbudFinish(finish) }
+        viewModelScope.launch {
+            settingsRepository.setEarbudFinish(finish)
+            snapshotActiveDeviceProfile()
+        }
         showNotification("Hardware colorway: ${finish.label}")
     }
 
@@ -1173,17 +1138,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _darkScheduleEnabled.value = false
             viewModelScope.launch { settingsRepository.setDarkScheduleEnabled(false) }
         }
-        val next = if (currentlyDark) AppearanceMode.LIGHT else AppearanceMode.DARK
-        setAppearanceMode(next)
+        setAppearanceMode(if (currentlyDark) AppearanceMode.LIGHT else AppearanceMode.DARK)
     }
 
     fun setDarkScheduleEnabled(enabled: Boolean) {
         _darkScheduleEnabled.value = enabled
         viewModelScope.launch { settingsRepository.setDarkScheduleEnabled(enabled) }
-        showNotification(
-            if (enabled) "Evening Dark Mode schedule enabled"
-            else "Evening Dark Mode schedule disabled"
-        )
+        showNotification(if (enabled) "Evening Dark Mode schedule enabled" else "Evening Dark Mode schedule disabled")
     }
 
     fun setDarkScheduleHours(startHour: Int, endHour: Int) {
@@ -1208,12 +1169,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun replayQuickStart() {
         _quickStartDismissed.value = false
         viewModelScope.launch { settingsRepository.setQuickStartDismissed(false) }
-        _currentScreen.value = AppScreen.HOME
+        navigateTopLevelTab(AppScreen.HOME)
         showNotification("Quick-Start Guide restored on Home")
     }
 
     fun applyAudioScene(scene: AudioScene) {
+        automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
         _activeAudioScene.value = scene
+        _activeActivityContext.value = null
         viewModelScope.launch {
             settingsRepository.setActiveAudioSceneId(scene.name)
             settingsRepository.setPreferredListeningMode(scene.listeningMode)
@@ -1227,9 +1190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val matchedEq = savedEqProfiles.value.firstOrNull { it.id == scene.eqProfileId }
                 ?: EqProfile.OFFICIAL_MOOD_PRESETS.firstOrNull { it.id == scene.eqProfileId }
             if (matchedEq != null) {
-                _activeEqProfile.value = matchedEq
-                settingsRepository.setActiveEqProfileId(matchedEq.id)
-                bluetoothRepository.applyEqProfile(matchedEq)
+                eqStudioCoordinator.selectEqProfile(matchedEq, announce = false)
             }
 
             _spatialAudioEnabled.value = scene.spatialEnabled
@@ -1245,7 +1206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             _draftTouchSettings.value = updatedTouch
             settingsRepository.saveTouchSettings(updatedTouch)
-
+            snapshotActiveDeviceProfile()
             showNotification("Scene activated: ${scene.displayName}")
         }
     }
@@ -1254,18 +1215,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clearError(ErrorScope.AUDIO_TOOLS)
         _lastTestedChannel.value = mode
         soundToolsEngine.playChannelCheckTone(mode, balanceTrim = _channelBalance.value)
-        showNotification("Testing ${mode.label}")
+        if (soundToolsEngine.errorMessage.value == null) {
+            viewModelScope.launch { settingsRepository.markOnboardingStepCompleted(OnboardingStep.CHANNEL_SWEEP) }
+            showNotification("Testing ${mode.label}")
+        }
     }
 
     fun startFrequencySweep(channel: SweepChannel) {
         clearError(ErrorScope.AUDIO_TOOLS)
         soundToolsEngine.startFrequencySweep(channel = channel, balanceTrim = _channelBalance.value)
-        showNotification("Sweeping 20 Hz – 16 kHz (${channel.label})")
+        if (soundToolsEngine.errorMessage.value == null) {
+            viewModelScope.launch { settingsRepository.markOnboardingStepCompleted(OnboardingStep.CHANNEL_SWEEP) }
+            showNotification("Sweeping 20 Hz – 16 kHz (${channel.label})")
+        }
     }
 
-    fun stopFrequencySweep() {
-        soundToolsEngine.stop()
-    }
+    fun stopFrequencySweep() = soundToolsEngine.stop()
 
     fun setChannelBalance(balance: Float) {
         val clamped = balance.coerceIn(-1.0f, 1.0f)
@@ -1304,19 +1269,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setLowBatteryThreshold(threshold: Int) {
-        viewModelScope.launch {
-            settingsRepository.setLowBatteryWarningThreshold(threshold.coerceIn(5, 50))
-        }
+        viewModelScope.launch { settingsRepository.setLowBatteryWarningThreshold(threshold.coerceIn(5, 50)) }
     }
 
-    // Find My Earbuds
     fun startLocatorChirp(side: String = "BOTH") {
         clearError(ErrorScope.AUDIO_TOOLS)
         soundToolsEngine.startLocatorChirp(side, durationSeconds = 15)
-        showNotification("Playing locator alarm on $side earbud(s)")
+        if (soundToolsEngine.errorMessage.value == null) {
+            showNotification("Playing locator alarm on $side earbud(s)")
+        }
     }
 
-    // Ear Tip Fit Test
     fun startFitTest() {
         clearError(ErrorScope.AUDIO_TOOLS)
         _fitTestResult.value = null
@@ -1326,29 +1289,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onFinished = { leftGood, rightGood ->
                 _fitTestProgress.value = 1f
                 _fitTestResult.value = Pair(leftGood, rightGood)
+                viewModelScope.launch {
+                    settingsRepository.markOnboardingStepCompleted(OnboardingStep.FIT_TEST)
+                    settingsRepository.recordFitTestTimestamp(System.currentTimeMillis())
+                }
+                _fitReminderSnoozed.value = false
                 val summary = if (leftGood && rightGood) "Great fit on both earbuds!" else "Adjust ear tip placement"
                 showNotification("Acoustic seal test complete: $summary")
             }
         )
-        showNotification("Running acoustic seal test...")
+        if (soundToolsEngine.errorMessage.value == null) {
+            showNotification("Running acoustic seal test...")
+        }
     }
 
-    // Hearing Health
     fun setSafeVolumeLimit(enabled: Boolean) {
-        _safeVolumeLimitEnabled.value = enabled
+        audioTelemetryCoordinator.setSafeVolumeLimitEnabled(enabled)
         showNotification(if (enabled) "Safe Volume Limiter active (85 dBA)" else "Volume Limiter disabled")
     }
 
-    // Spatial Audio
     fun setSpatialAudio(enabled: Boolean, roomSize: Int = _spatialRoomSize.value, width: Int = _spatialWidth.value, warmth: Int = _spatialWarmth.value) {
         val toggled = _spatialAudioEnabled.value != enabled
         _spatialAudioEnabled.value = enabled
         _spatialRoomSize.value = roomSize.coerceIn(10, 100)
         _spatialWidth.value = width.coerceIn(10, 100)
         _spatialWarmth.value = warmth.coerceIn(0, 100)
-        if (toggled) {
-            showNotification(if (enabled) "Spatial Soundstage active" else "Spatial Audio disabled")
-        }
+        if (toggled) showNotification(if (enabled) "Spatial Soundstage active" else "Spatial Audio disabled")
     }
 
     fun updateSpatialParameters(roomSize: Int, width: Int, warmth: Int) {
@@ -1374,55 +1340,213 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val safeName = cleaned.take(28)
         viewModelScope.launch {
             when (val res = bluetoothRepository.setDeviceName(safeName)) {
-                is DeviceCommandResult.Confirmed -> showNotification("Renamed to '$safeName'")
-                is DeviceCommandResult.Rejected -> showNotification(res.reason, isError = true)
-                else -> showNotification("Name change saved locally")
-            }
-        }
-    }
-
-    fun openSoundTool(mode: com.example.audio.ToolMode) {
-        selectedSoundTool.value = mode
-        _currentScreen.value = AppScreen.SOUND_TOOLS
-    }
-
-    fun exportCustomProfilesJson(): String {
-        val customOnly = savedEqProfiles.value.filter { it.category == EqPresetCategory.CUSTOM }
-        val array = org.json.JSONArray()
-        for (p in customOnly) {
-            val obj = org.json.JSONObject().apply {
-                put("version", 1)
-                put("name", p.name)
-                val bandsArray = org.json.JSONArray()
-                p.bands.forEach { b ->
-                    bandsArray.put(org.json.JSONObject().apply {
-                        put("hz", b.centerHz)
-                        put("gain", b.gainDb.toDouble())
-                    })
+                is DeviceCommandResult.Confirmed -> {
+                    snapshotActiveDeviceProfile(explicitName = safeName)
+                    showNotification("Renamed to '$safeName'")
                 }
-                put("bands", bandsArray)
+                is DeviceCommandResult.Rejected -> showNotification(res.reason, isError = true)
+                else -> {
+                    snapshotActiveDeviceProfile(explicitName = safeName)
+                    showNotification("Name change saved locally")
+                }
             }
-            array.put(obj)
         }
-        return array.toString(2)
     }
 
-    fun importCustomProfilesJson(jsonStr: String): Boolean {
-        val parsedResult = parseAndValidateEqJson(jsonStr)
-        if (parsedResult.isFailure) {
-            val errMsg = parsedResult.exceptionOrNull()?.message ?: "Invalid EQ profile JSON format"
-            _eqImportError.value = errMsg
-            showNotification(errMsg, isError = true)
-            return false
-        }
-        val profiles = parsedResult.getOrNull().orEmpty()
-        _eqImportError.value = null
-        viewModelScope.launch {
-            profiles.forEach { settingsRepository.saveEqProfile(it) }
-            showNotification("Successfully imported ${profiles.size} custom EQ preset(s)")
-        }
-        return true
+    fun openSoundTool(mode: ToolMode) {
+        selectedSoundTool.value = mode
+        navigateTo(AppScreen.SOUND_TOOLS)
     }
+
+    // Typography Scale, Onboarding Checklist & Fit Reminders
+    fun setFontScalePreference(scale: FontScalePreference) {
+        _fontScalePreference.value = scale
+        viewModelScope.launch { settingsRepository.setFontScalePreference(scale) }
+        showNotification("Typography scale: ${scale.label}")
+    }
+
+    fun setOnboardingCollapsed(collapsed: Boolean) {
+        viewModelScope.launch { settingsRepository.setOnboardingCollapsed(collapsed) }
+    }
+
+    fun dismissOnboarding() {
+        _quickStartDismissed.value = true
+        viewModelScope.launch { settingsRepository.setOnboardingDismissed(true) }
+    }
+
+    fun replayOnboardingChecklist() {
+        _quickStartDismissed.value = false
+        viewModelScope.launch { settingsRepository.resetOnboardingChecklist() }
+        navigateTopLevelTab(AppScreen.HOME)
+        showNotification("Setup checklist restored on Home")
+    }
+
+    fun setFitReminderIntervalDays(days: Int) {
+        val clamped = days.coerceIn(0, 90)
+        viewModelScope.launch { settingsRepository.setFitReminderIntervalDays(clamped) }
+        showNotification(if (clamped == 0) "Fit reminders paused" else "Ear-tip seal reminder every $clamped days")
+    }
+
+    fun snoozeFitReminder() {
+        _fitReminderSnoozed.value = true
+        showNotification("Fit check reminder snoozed until next session")
+    }
+
+    // Automation Rules & Link Guard
+    fun toggleAutomationRule(ruleId: String, enabled: Boolean) {
+        val updated = automationRules.value.map { r -> if (r.id == ruleId) r.copy(enabled = enabled) else r }
+        automationLinkCoordinator.updateStoredRules(updated)
+        viewModelScope.launch {
+            settingsRepository.saveAutomationRules(updated)
+            if (enabled) {
+                evaluateAndApplyAutomationRule(forceApply = true)
+            } else if (activeAutomationRule.value?.id == ruleId) {
+                automationLinkCoordinator.clearActiveRule()
+            }
+        }
+        updated.firstOrNull { it.id == ruleId }?.let { target ->
+            showNotification(if (enabled) "Automation enabled: ${target.name}" else "Automation paused: ${target.name}")
+        }
+    }
+
+    fun updateAutomationRuleWindow(ruleId: String, startHour: Int, endHour: Int) {
+        val s = startHour.coerceIn(0, 23)
+        val e = endHour.coerceIn(0, 23)
+        val updated = automationRules.value.map { r -> if (r.id == ruleId) r.copy(startHour = s, endHour = e) else r }
+        automationLinkCoordinator.updateStoredRules(updated)
+        viewModelScope.launch {
+            settingsRepository.saveAutomationRules(updated)
+            evaluateAndApplyAutomationRule(forceApply = true)
+        }
+    }
+
+    fun testApplyAutomationRule(rule: ProfileAutomationRule) {
+        automationLinkCoordinator.manualRuleOverrideUntilMs = 0L
+        viewModelScope.launch { applyAutomationRuleInternal(rule, announce = true) }
+    }
+
+    private suspend fun evaluateAndApplyAutomationRule(forceApply: Boolean = false) {
+        automationLinkCoordinator.evaluateAndApplyRule(
+            inCall = audioTelemetryCoordinator.isInVoiceCall(),
+            mediaActive = audioTelemetryCoordinator.isActivelyPlayingMedia(),
+            availableEqProfiles = savedEqProfiles.value,
+            forceApply = forceApply,
+            onApplyRule = { rule, _ -> applyAutomationRuleInternal(rule, announce = false) }
+        )
+    }
+
+    private suspend fun applyAutomationRuleInternal(rule: ProfileAutomationRule, announce: Boolean) {
+        automationLinkCoordinator.lastAppliedAutomationRuleId = rule.id
+        _activeAudioScene.value = rule.targetScene
+        settingsRepository.setActiveAudioSceneId(rule.targetScene.name)
+        settingsRepository.setPreferredListeningMode(rule.targetMode)
+        settingsRepository.setAncStrengthPercent(rule.ancStrengthPercent)
+        _ancStrengthPercent.value = rule.ancStrengthPercent
+
+        bluetoothRepository.setListeningMode(rule.targetMode)
+        bluetoothRepository.setAncTuning(rule.ancStrengthPercent, _windNoiseReductionEnabled.value)
+
+        val matchedEq = savedEqProfiles.value.firstOrNull { it.id == rule.targetEqId }
+            ?: EqProfile.OFFICIAL_MOOD_PRESETS.firstOrNull { it.id == rule.targetEqId }
+        if (matchedEq != null) {
+            eqStudioCoordinator.selectEqProfile(matchedEq, announce = false)
+        }
+        snapshotActiveDeviceProfile()
+        if (announce) showNotification("Applied rule: ${rule.name}")
+    }
+
+    fun applyPinnedActivityContext(contextId: String) {
+        automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
+        _activeActivityContext.value = contextId
+        viewModelScope.launch {
+            when (contextId) {
+                "music" -> {
+                    _activeAudioScene.value = AudioScene.COMMUTE
+                    settingsRepository.setActiveAudioSceneId(AudioScene.COMMUTE.name)
+                    settingsRepository.setGamingMode(false)
+                    if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
+                        bluetoothRepository.setListeningMode(ListeningMode.ANC)
+                        bluetoothRepository.setGamingMode(false)
+                    }
+                    val eq = savedEqProfiles.value.firstOrNull { it.id == "mood_energetic" }
+                        ?: EqProfile.OFFICIAL_MOOD_PRESETS.first()
+                    eqStudioCoordinator.selectEqProfile(eq, announce = false)
+                    showNotification("Context: Music (ANC • Punchy EQ)")
+                }
+                "podcasts" -> {
+                    _activeAudioScene.value = AudioScene.FOCUS
+                    settingsRepository.setActiveAudioSceneId(AudioScene.FOCUS.name)
+                    settingsRepository.setGamingMode(false)
+                    if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
+                        bluetoothRepository.setListeningMode(ListeningMode.ANC)
+                        bluetoothRepository.setGamingMode(false)
+                    }
+                    val eq = savedEqProfiles.value.firstOrNull { it.id == "mood_focus" }
+                        ?: EqProfile.OFFICIAL_MOOD_PRESETS.first()
+                    eqStudioCoordinator.selectEqProfile(eq, announce = false)
+                    showNotification("Context: Podcasts (ANC • Vocal Clarity)")
+                }
+                "calls" -> {
+                    _activeAudioScene.value = null
+                    settingsRepository.setActiveAudioSceneId(null)
+                    settingsRepository.setGamingMode(false)
+                    if (bluetoothRepository.connectionState.value.phase == ConnectionPhase.READY) {
+                        bluetoothRepository.setListeningMode(ListeningMode.TRANSPARENCY)
+                        bluetoothRepository.setGamingMode(false)
+                    }
+                    selectCallVoicePreset(_activeCallVoicePreset.value)
+                    showNotification("Context: Calls (Transparency • Voice EQ)")
+                }
+                "gaming" -> {
+                    applyAudioScene(AudioScene.GAMING)
+                    _activeActivityContext.value = "gaming"
+                    showNotification("Context: Gaming (Low Latency • Wide Stage)")
+                }
+            }
+        }
+    }
+
+    fun setLinkStabilityGuard(enabled: Boolean) {
+        automationLinkCoordinator.updateLinkGuardEnabled(enabled)
+        viewModelScope.launch { settingsRepository.setLinkStabilityGuardEnabled(enabled) }
+        showNotification(if (enabled) "Link Stability Guard armed" else "Link Stability Guard paused")
+    }
+
+    fun triggerLinkRefresh() {
+        viewModelScope.launch {
+            automationLinkCoordinator.triggerLinkRefresh { ready ->
+                showNotification(if (ready) "Codec & link telemetry refreshed" else "Link telemetry refreshed")
+            }
+        }
+    }
+
+    fun reconnectLastDevice() {
+        val target = lastAttemptedDeviceId
+            ?: bluetoothRepository.connectionState.value.deviceId
+            ?: AndroidBluetoothRepository.VIRTUAL_DEVICE_ID
+        connectDevice(target)
+    }
+
+    private suspend fun snapshotActiveDeviceProfile(explicitName: String? = null) {
+        deviceProfileCoordinator.snapshotActiveDeviceProfile(
+            deviceName = explicitName ?: bluetoothRepository.connectionState.value.deviceName,
+            listeningMode = bluetoothRepository.currentListeningMode.value ?: ListeningMode.ANC,
+            ancStrengthPercent = _ancStrengthPercent.value,
+            windNoiseReduction = _windNoiseReductionEnabled.value,
+            eqProfileId = activeEqProfile.value.id,
+            earbudFinish = _earbudFinish.value
+        )
+    }
+
+    // Backup & Portability
+    suspend fun exportFullBackupJson(): String = eqStudioCoordinator.exportFullBackupJson()
+
+    fun importFullBackupJson(rawJson: String, onSuccess: (FullBackupPayload) -> Unit = {}): Boolean =
+        eqStudioCoordinator.importFullBackupJson(rawJson, onSuccess)
+
+    fun exportCustomProfilesJson(): String = eqStudioCoordinator.exportCustomProfilesJson()
+
+    fun importCustomProfilesJson(jsonStr: String): Boolean = eqStudioCoordinator.importCustomProfilesJson(jsonStr)
 
     fun clearLocalData() {
         viewModelScope.launch {
@@ -1434,6 +1558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        audioTelemetryCoordinator.release()
         soundToolsEngine.stop()
         hearingAssistEngine.stop()
         callMicTestEngine.stop()

@@ -55,11 +55,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.BatteryHealthStatus
 import com.example.domain.CareTask
+import com.example.domain.DailyDoseAccumulator
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalEclipseColors
-import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -71,6 +71,8 @@ fun HearingHealthScreen(
     modifier: Modifier = Modifier
 ) {
     val dosePercent by viewModel.dailyNoiseDosePercent.collectAsState()
+    val doseLedger by viewModel.dailyDoseLedger.collectAsState()
+    val volumeHealth by viewModel.volumeHealthSnapshot.collectAsState()
     val safeLimitEnabled by viewModel.safeVolumeLimitEnabled.collectAsState()
     val careTimestamps by viewModel.careTaskTimestamps.collectAsState()
     val batteryInsights by viewModel.batteryHealthInsights.collectAsState()
@@ -81,7 +83,7 @@ fun HearingHealthScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_hearing_health),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         modifier = modifier.testTag("hearing_health_screen")
     ) {
         val doseCard: @Composable () -> Unit = {
@@ -148,8 +150,16 @@ fun HearingHealthScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val remainingHours = DailyDoseAccumulator.estimateRemainingSafeHours(
+                        estimatedDba = volumeHealth.estimatedDba,
+                        accumulatedDosePercent = doseLedger.accumulatedDosePercent
+                    )
                     Text(
-                        text = "Estimated 5.5 hours remaining safe listening today at current volume level.",
+                        text = if (remainingHours >= 24f) {
+                            "Quiet listening (${volumeHealth.estimatedDba} dBA) • ${doseLedger.listeningMinutes} min logged today (Peak ${doseLedger.peakEstimatedDba} dBA)."
+                        } else {
+                            "Est. $remainingHours hrs safe listening left today • ${doseLedger.listeningMinutes} min logged (Peak ${doseLedger.peakEstimatedDba} dBA)."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

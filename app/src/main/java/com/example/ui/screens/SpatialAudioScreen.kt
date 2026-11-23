@@ -78,7 +78,7 @@ fun SpatialAudioScreen(
     ) {
         EclipseTopBar(
             title = stringResource(R.string.title_spatial_audio),
-            onBack = { viewModel.navigateTo(AppScreen.HOME) }
+            onBack = { viewModel.navigateBack() }
         )
 
         BoxWithConstraints(

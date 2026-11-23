@@ -3,15 +3,15 @@ package com.example.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.service.quicksettings.TileService
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.quicksettings.EclipseTileService
+import com.example.domain.ListeningMode
+import com.example.domain.NavigationDeepLinkContract
+import com.example.sync.CompanionSyncBridge
 
 class EclipseAppWidgetProvider : AppWidgetProvider() {
 
@@ -27,26 +27,28 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_SET_MODE) {
-            val modeStr = intent.getStringExtra(EXTRA_MODE) ?: "ANC"
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().putString(KEY_ACTIVE_MODE, modeStr).apply()
-
-            refreshAllWidgets(context)
-            requestTileSync(context)
+        when (intent.action) {
+            ACTION_SET_MODE -> {
+                val modeStr = intent.getStringExtra(EXTRA_MODE) ?: ListeningMode.ANC.name
+                val mode = try {
+                    ListeningMode.valueOf(modeStr)
+                } catch (_: Exception) {
+                    ListeningMode.ANC
+                }
+                CompanionSyncBridge.dispatchModeFromSurface(context, mode)
+            }
+            ACTION_CYCLE_SCENE -> {
+                CompanionSyncBridge.cycleSceneFromSurface(context)
+            }
         }
     }
 
     companion object {
         const val ACTION_SET_MODE = "com.example.ACTION_WIDGET_SET_ANC"
+        const val ACTION_CYCLE_SCENE = "com.example.ACTION_WIDGET_CYCLE_SCENE"
         const val EXTRA_MODE = "extra_listening_mode"
-        const val PREFS_NAME = "eclipse_widget_prefs"
-        const val KEY_ACTIVE_MODE = "active_mode"
-        private const val KEY_CONNECTED = "device_connected"
-        private const val KEY_DEVICE_NAME = "device_name"
-        private const val KEY_LEFT_BATT = "left_battery"
-        private const val KEY_RIGHT_BATT = "right_battery"
-        private const val KEY_CASE_BATT = "case_battery"
+        const val PREFS_NAME = CompanionSyncBridge.PREFS_NAME
+        const val KEY_ACTIVE_MODE = CompanionSyncBridge.KEY_ACTIVE_MODE
 
         fun syncFromApp(
             context: Context,
@@ -55,46 +57,35 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
             leftBattery: Int?,
             rightBattery: Int?,
             caseBattery: Int?,
-            activeModeName: String?
+            activeModeName: String?,
+            isVirtualDemo: Boolean = false,
+            activeSceneName: String? = null,
+            eqName: String? = null,
+            codecLabel: String? = null,
+            signalLabel: String? = null
         ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit().apply {
-                putBoolean(KEY_CONNECTED, isConnected)
-                putString(KEY_DEVICE_NAME, deviceName ?: "RONiN ECLIPSE")
-                putInt(KEY_LEFT_BATT, leftBattery ?: -1)
-                putInt(KEY_RIGHT_BATT, rightBattery ?: -1)
-                putInt(KEY_CASE_BATT, caseBattery ?: -1)
-                if (activeModeName != null) {
-                    putString(KEY_ACTIVE_MODE, activeModeName)
-                }
-            }.apply()
-
-            refreshAllWidgets(context)
-            requestTileSync(context)
+            CompanionSyncBridge.publishAppSnapshot(
+                context = context,
+                isConnected = isConnected,
+                isVirtualDemo = isVirtualDemo,
+                deviceName = deviceName,
+                leftBattery = leftBattery,
+                rightBattery = rightBattery,
+                caseBattery = caseBattery,
+                activeModeName = activeModeName,
+                activeSceneName = activeSceneName,
+                eqName = eqName,
+                codecLabel = codecLabel,
+                signalLabel = signalLabel
+            )
         }
 
         fun refreshAllWidgets(context: Context) {
-            try {
-                val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
-                val thisWidget = ComponentName(context, EclipseAppWidgetProvider::class.java)
-                val allIds = appWidgetManager.getAppWidgetIds(thisWidget)
-                for (id in allIds) {
-                    updateAppWidget(context, appWidgetManager, id)
-                }
-            } catch (_: Exception) {
-            }
+            CompanionSyncBridge.refreshAllSurfaces(context)
         }
 
         fun requestTileSync(context: Context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                try {
-                    TileService.requestListeningState(
-                        context,
-                        ComponentName(context, EclipseTileService::class.java)
-                    )
-                } catch (_: Exception) {
-                }
-            }
+            CompanionSyncBridge.refreshAllSurfaces(context)
         }
 
         fun updateAppWidget(
@@ -104,7 +95,6 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
         ) {
             val views = RemoteViews(context.packageName, R.layout.eclipse_app_widget)
 
-            // Open app on main card click
             val launchIntent = Intent(context, MainActivity::class.java)
             val pendingLaunch = PendingIntent.getActivity(
                 context,
@@ -114,47 +104,116 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, pendingLaunch)
 
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val activeMode = prefs.getString(KEY_ACTIVE_MODE, "ANC") ?: "ANC"
-            val isConnected = prefs.getBoolean(KEY_CONNECTED, false)
-            val deviceName = prefs.getString(KEY_DEVICE_NAME, "RONiN ECLIPSE") ?: "RONiN ECLIPSE"
-            val leftBatt = prefs.getInt(KEY_LEFT_BATT, -1)
-            val rightBatt = prefs.getInt(KEY_RIGHT_BATT, -1)
-            val caseBatt = prefs.getInt(KEY_CASE_BATT, -1)
+            val snapshot = CompanionSyncBridge.readSnapshot(context)
+            val statusText = when {
+                snapshot.isConnected && snapshot.isVirtualDemo -> "DEMO"
+                snapshot.isConnected -> "CONNECTED"
+                else -> "STANDBY"
+            }
+            val statusColor = if (snapshot.isConnected) {
+                ContextCompat.getColor(context, R.color.widget_connected)
+            } else {
+                ContextCompat.getColor(context, R.color.widget_text_secondary)
+            }
 
-            views.setTextViewText(R.id.widget_title, deviceName.uppercase())
-            views.setTextViewText(R.id.widget_status, if (isConnected) "CONNECTED" else "DISCONNECTED")
-            views.setTextColor(
-                R.id.widget_status,
-                if (isConnected) 0xFF82C9A5.toInt() else 0xFF9EA0A6.toInt()
+            views.setTextViewText(R.id.widget_title, snapshot.deviceName.uppercase())
+            views.setTextViewText(R.id.widget_status, statusText)
+            views.setTextColor(R.id.widget_status, statusColor)
+            views.setTextViewText(
+                R.id.widget_battery_left,
+                snapshot.leftBattery?.let { "$it%" } ?: "--"
             )
-            views.setTextViewText(R.id.widget_battery_left, if (leftBatt in 0..100) "$leftBatt%" else "--")
-            views.setTextViewText(R.id.widget_battery_right, if (rightBatt in 0..100) "$rightBatt%" else "--")
-            views.setTextViewText(R.id.widget_battery_case, if (caseBatt in 0..100) "$caseBatt%" else "--")
+            views.setTextViewText(
+                R.id.widget_battery_right,
+                snapshot.rightBattery?.let { "$it%" } ?: "--"
+            )
+            views.setTextViewText(
+                R.id.widget_battery_case,
+                snapshot.caseBattery?.let { "$it%" } ?: "--"
+            )
 
-            // Set button pending intents
-            setupModeButton(context, views, R.id.widget_btn_anc, "ANC", 1)
-            setupModeButton(context, views, R.id.widget_btn_off, "NORMAL", 2)
-            setupModeButton(context, views, R.id.widget_btn_trans, "TRANSPARENCY", 3)
+            val infoLine = buildString {
+                append("EQ: ${snapshot.eqName}")
+                if (snapshot.codecLabel.isNotBlank() && snapshot.codecLabel != "Standby") {
+                    append(" • ${snapshot.codecLabel}")
+                }
+            }
+            views.setTextViewText(R.id.widget_eq_codec, infoLine)
+            views.setOnClickPendingIntent(
+                R.id.widget_eq_codec,
+                createDeepLinkPendingIntent(
+                    context = context,
+                    destination = NavigationDeepLinkContract.DEST_SOUND_SETTINGS,
+                    requestCode = 10
+                )
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_fit,
+                createDeepLinkPendingIntent(
+                    context = context,
+                    destination = NavigationDeepLinkContract.DEST_FIT_TEST,
+                    requestCode = 11
+                )
+            )
 
-            // Highlight active button color
-            views.setInt(
-                R.id.widget_btn_anc,
-                "setBackgroundColor",
-                if (activeMode == "ANC") 0xFF5D5FEF.toInt() else 0xFF2E313A.toInt()
+            val sceneLabel = snapshot.activeScene?.displayName?.uppercase()?.let { "SCENE: $it ↻" } ?: "SCENE ↻"
+            views.setTextViewText(R.id.widget_btn_scene, sceneLabel)
+            val sceneIntent = Intent(context, EclipseAppWidgetProvider::class.java).apply {
+                action = ACTION_CYCLE_SCENE
+            }
+            val scenePending = PendingIntent.getBroadcast(
+                context,
+                4,
+                sceneIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            views.setInt(
-                R.id.widget_btn_off,
-                "setBackgroundColor",
-                if (activeMode == "NORMAL") 0xFF5D5FEF.toInt() else 0xFF2E313A.toInt()
+            views.setOnClickPendingIntent(R.id.widget_btn_scene, scenePending)
+
+            setupModeButton(context, views, R.id.widget_btn_anc, ListeningMode.ANC.name, 1)
+            setupModeButton(context, views, R.id.widget_btn_off, ListeningMode.NORMAL.name, 2)
+            setupModeButton(context, views, R.id.widget_btn_trans, ListeningMode.TRANSPARENCY.name, 3)
+
+            val activeText = ContextCompat.getColor(context, R.color.widget_on_active)
+            val inactiveText = ContextCompat.getColor(context, R.color.widget_text_primary)
+
+            applyModeStyle(
+                views = views,
+                viewId = R.id.widget_btn_anc,
+                isActive = snapshot.activeMode == ListeningMode.ANC,
+                activeTextColor = activeText,
+                inactiveTextColor = inactiveText
             )
-            views.setInt(
-                R.id.widget_btn_trans,
-                "setBackgroundColor",
-                if (activeMode == "TRANSPARENCY") 0xFF5D5FEF.toInt() else 0xFF2E313A.toInt()
+            applyModeStyle(
+                views = views,
+                viewId = R.id.widget_btn_off,
+                isActive = snapshot.activeMode == ListeningMode.NORMAL,
+                activeTextColor = activeText,
+                inactiveTextColor = inactiveText
+            )
+            applyModeStyle(
+                views = views,
+                viewId = R.id.widget_btn_trans,
+                isActive = snapshot.activeMode == ListeningMode.TRANSPARENCY,
+                activeTextColor = activeText,
+                inactiveTextColor = inactiveText
             )
 
             appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+
+        private fun applyModeStyle(
+            views: RemoteViews,
+            viewId: Int,
+            isActive: Boolean,
+            activeTextColor: Int,
+            inactiveTextColor: Int
+        ) {
+            views.setInt(
+                viewId,
+                "setBackgroundResource",
+                if (isActive) R.drawable.widget_btn_active_bg else R.drawable.widget_btn_inactive_bg
+            )
+            views.setTextColor(viewId, if (isActive) activeTextColor else inactiveTextColor)
         }
 
         private fun setupModeButton(
@@ -175,6 +234,27 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             views.setOnClickPendingIntent(viewId, pendingIntent)
+        }
+
+        private fun createDeepLinkPendingIntent(
+            context: Context,
+            destination: String,
+            requestCode: Int
+        ): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = "com.example.action.WIDGET_DEEP_LINK_$destination"
+                putExtra(NavigationDeepLinkContract.EXTRA_LAUNCH_DESTINATION, destination)
+                putExtra(NavigationDeepLinkContract.EXTRA_LAUNCH_SOURCE, "widget")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
     }
 }

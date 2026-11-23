@@ -209,4 +209,41 @@
     <string name="settings_search_hint">Search settings (e.g. contrast, schedule, theme)</string>
     <string name="search_empty_results">No matching controls found for this filter.</string>
     <string name="action_reset_filters">Reset Filters</string>
+
+    <!-- Wave 6: Typography, Automation, Onboarding Checklist, Full Backup & Link Guard -->
+    <string name="settings_font_scale_title">Typography &amp; Readability Scale</string>
+    <string name="settings_font_scale_subtitle">Switch between compact studio density and larger readable copy</string>
+    <string name="settings_fit_reminder_title">Ear-Tip Seal Reminder Cadence</string>
+    <string name="settings_fit_reminder_subtitle">Remind periodically on Home to re-verify passive ear-tip isolation</string>
+    <string name="settings_backup_title">Full Settings &amp; EQ Backup (v2)</string>
+    <string name="settings_backup_subtitle">Export or restore themes, EQ presets, touch maps, automation rules &amp; care settings as .json</string>
+
+    <string name="checklist_title">Setup &amp; Acoustic Checklist</string>
+    <string name="checklist_subtitle">Complete all 5 checks to unlock calibrated bass, ANC &amp; battery protection</string>
+    <string name="checklist_complete_title">Studio Calibration Complete</string>
+    <string name="fit_reminder_title">Ear-Tip Seal Check Due</string>
+    <string name="fit_reminder_subtitle">Re-check passive ear-tip seal to maintain -30 dB ANC &amp; balanced sub-bass</string>
+
+    <string name="automation_title">Scheduled &amp; Context Profiles</string>
+    <string name="automation_subtitle">Automatically adapt ANC strength, EQ &amp; sound scene by time of day or voice calls</string>
+    <string name="pinned_contexts_label">PINNED ACTIVITY CONTEXTS</string>
+
+    <string name="codec_link_title">Audio Codec &amp; Link Stability Guard</string>
+    <string name="codec_link_subtitle">Inspect negotiated Bluetooth A2DP codec and guard against unexpected dropouts</string>
+    <string name="link_guard_toggle_title">Auto-Recover Weak Link</string>
+    <string name="link_guard_toggle_subtitle">Monitor RSSI dips and reconnect automatically after sudden drops</string>
+    <string name="link_refresh_cta">Refresh Link Telemetry</string>
+    <string name="link_reconnect_cta">Reconnect Earbuds</string>
+
+    <!-- Wave 7: Volume Safety Warning Banner, Studio Quick-Switch & Device Profile Memory -->
+    <string name="volume_safety_banner_title">Loud Media Volume Warning</string>
+    <string name="volume_safety_banner_body">Exceeding 80 dBA accelerates daily ear fatigue. Tap to cap volume at 70% safely.</string>
+    <string name="volume_safety_cap_cta">Cap Volume (70%)</string>
+    <string name="volume_safety_dismiss_cta">Dismiss</string>
+    <string name="studio_tab_sound">Audio</string>
+    <string name="studio_tab_eq">EQ Studio</string>
+    <string name="studio_tab_fit">Fit Test</string>
+    <string name="studio_tab_channel">L/R &amp; Sweep</string>
+    <string name="studio_tab_diag">Diagnostics</string>
+    <string name="profile_memory_badge">Profile Synced</string>
 </resources>

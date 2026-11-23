@@ -49,6 +49,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -56,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,13 +85,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.AutomationTriggerType
 import com.example.domain.EqBand
 import com.example.domain.EqPresetCategory
 import com.example.domain.EqProfile
+import com.example.domain.ProfileAutomationRule
 import com.example.ui.components.EclipseFilterBar
 import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseSectionLabel
+import com.example.ui.components.EclipseSegmentedTabs
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStatusPill
+import com.example.ui.components.EclipseStudioQuickSwitchBar
 import com.example.ui.components.EclipseTopBar
 import com.example.ui.components.EqMiniSparkline
 import com.example.ui.components.eclipseOutlinedTextFieldColors
@@ -111,8 +120,11 @@ fun SoundSettingsScreen(
 ) {
     val activeProfile by viewModel.activeEqProfile.collectAsState()
     val allProfiles by viewModel.savedEqProfiles.collectAsState()
+    val automationRules by viewModel.automationRules.collectAsState()
+    val activeAutomationRule by viewModel.activeAutomationRule.collectAsState()
     val eclipseColors = LocalEclipseColors.current
 
+    var selectedSoundTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryFilter by remember { mutableStateOf(SoundPresetFilter.ALL) }
     val normalizedQuery = searchQuery.trim()
@@ -151,19 +163,49 @@ fun SoundSettingsScreen(
     ) {
         EclipseTopBar(
             title = stringResource(R.string.title_sound_settings),
-            subtitle = activeProfile.name,
-            onBack = { viewModel.navigateTo(AppScreen.HOME) },
+            subtitle = if (selectedSoundTab == 0) activeProfile.name else stringResource(R.string.automation_title),
+            onBack = { viewModel.navigateBack() },
             trailingIcon = Icons.Default.Refresh,
             trailingContentDescription = "Reset EQ to Flat",
             trailingTestTag = "sound_reset_button",
             onTrailingClick = { viewModel.resetActiveEqProfile() }
         )
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = EclipseSpacing.ScreenHorizontal)
-        ) {
+        EclipseStudioQuickSwitchBar(
+            currentScreen = AppScreen.SOUND_SETTINGS,
+            onSelectStudioTab = { viewModel.navigateStudioTab(it) }
+        )
+
+        EclipseSegmentedTabs(
+            options = listOf("EQ & Presets", "Auto Rules"),
+            selectedIndex = selectedSoundTab,
+            onSelect = { selectedSoundTab = it },
+            testTagPrefix = "sound_tab",
+            modifier = Modifier.padding(
+                start = EclipseSpacing.ScreenHorizontal,
+                end = EclipseSpacing.ScreenHorizontal,
+                bottom = EclipseSpacing.ElementGap
+            )
+        )
+
+        if (selectedSoundTab == 1) {
+            AutomationRulesPane(
+                rules = automationRules,
+                activeRule = activeAutomationRule,
+                onToggleRule = { id, enabled -> viewModel.toggleAutomationRule(id, enabled) },
+                onUpdateWindow = { id, start, end -> viewModel.updateAutomationRuleWindow(id, start, end) },
+                onTestApply = { rule -> viewModel.testApplyAutomationRule(rule) },
+                borderWidth = eclipseColors.cardBorderWidth,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = EclipseSpacing.ScreenHorizontal)
+            )
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = EclipseSpacing.ScreenHorizontal)
+            ) {
             val isWide = maxWidth >= 600.dp
 
             if (isWide) {
@@ -285,6 +327,7 @@ fun SoundSettingsScreen(
                     Spacer(modifier = Modifier.height(EclipseSpacing.BottomClearance))
                 }
             }
+        }
         }
     }
 
@@ -1065,3 +1108,175 @@ private fun PresetTile(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutomationRulesPane(
+    rules: List<ProfileAutomationRule>,
+    activeRule: ProfileAutomationRule?,
+    onToggleRule: (String, Boolean) -> Unit,
+    onUpdateWindow: (String, Int, Int) -> Unit,
+    onTestApply: (ProfileAutomationRule) -> Unit,
+    borderWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val scheduleWindows = remember {
+        listOf(
+            Triple(6, 9, "06–09"),
+            Triple(7, 10, "07–10"),
+            Triple(9, 17, "09–17"),
+            Triple(10, 17, "10–17"),
+            Triple(21, 6, "21–06")
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .testTag("automation_rules_pane"),
+        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.SectionGap)
+    ) {
+        EclipseMinimalCard(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            borderColor = if (activeRule != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EclipseSectionLabel(
+                    text = stringResource(R.string.automation_title).uppercase(),
+                    modifier = Modifier.weight(1f)
+                )
+                EclipseStatusPill(
+                    text = activeRule?.name ?: "Standby",
+                    accentColor = if (activeRule != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    borderColor = if (activeRule != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.automation_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        rules.forEach { rule ->
+            val isRunningNow = activeRule?.id == rule.id
+            EclipseMinimalCard(
+                borderColor = if (isRunningNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.testTag("automation_rule_card_${rule.id}")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = rule.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = rule.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = rule.enabled,
+                        onCheckedChange = { checked ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleRule(rule.id, checked)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("automation_toggle_${rule.id}")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    val triggerLabel = when (rule.triggerType) {
+                        AutomationTriggerType.SCHEDULE -> "%02d:00–%02d:00".format(rule.startHour, rule.endHour)
+                        AutomationTriggerType.VOICE_CALL -> "During Calls"
+                        AutomationTriggerType.MEDIA_PLAYBACK -> "Media Active"
+                    }
+                    EclipseStatusPill(
+                        text = triggerLabel,
+                        mono = rule.triggerType == AutomationTriggerType.SCHEDULE,
+                        accentColor = if (rule.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    EclipseStatusPill(
+                        text = "${rule.targetMode.displayName} • ${rule.ancStrengthPercent}%",
+                        mono = true
+                    )
+                    EclipseStatusPill(
+                        text = rule.targetScene.displayName
+                    )
+                }
+
+                if (rule.triggerType == AutomationTriggerType.SCHEDULE) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Active Hours Window",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    EclipseFilterBar(scrollable = true) {
+                        scheduleWindows.forEach { (start, end, label) ->
+                            val selected = rule.startHour == start && rule.endHour == end
+                            EclipseFilterChip(
+                                label = label,
+                                selected = selected,
+                                onClick = { onUpdateWindow(rule.id, start, end) },
+                                showCheckWhenSelected = false,
+                                testTag = "automation_window_${rule.id}_${start}_${end}"
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTestApply(rule)
+                        },
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("automation_test_${rule.id}")
+                    ) {
+                        Text("Test Rule Now", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(EclipseSpacing.BottomClearance))
+    }
+}
+

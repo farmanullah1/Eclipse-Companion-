@@ -109,6 +109,7 @@ import com.example.ui.components.EclipseFilterBar
 import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioQuickSwitchBar
 import com.example.ui.components.EclipseTopBar
 import com.example.ui.components.eclipseOutlinedTextFieldColors
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -194,8 +195,14 @@ fun EqualizerScreen(
         onOpenHearingWizard = {
             showHearingWizard = true
         },
+        quickSwitchBar = {
+            EclipseStudioQuickSwitchBar(
+                currentScreen = AppScreen.EQUALIZER,
+                onSelectStudioTab = { viewModel.navigateStudioTab(it) }
+            )
+        },
         onBack = {
-            viewModel.navigateTo(AppScreen.HOME)
+            viewModel.navigateBack()
         },
         modifier = modifier
     )
@@ -235,6 +242,7 @@ fun EqualizerScreenContent(
     onExportPresets: (() -> String)? = null,
     onImportPresets: ((String) -> Boolean)? = null,
     onOpenHearingWizard: (() -> Unit)? = null,
+    quickSwitchBar: (@Composable () -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -317,6 +325,8 @@ fun EqualizerScreenContent(
                         trailingTestTag = "eq_reset_button",
                         onTrailingClick = onResetFlat
                     )
+
+                    quickSwitchBar?.invoke()
 
                     EclipseMinimalCard(
                         modifier = Modifier.height(104.dp),
@@ -447,6 +457,8 @@ fun EqualizerScreenContent(
                     trailingTestTag = "eq_reset_button",
                     onTrailingClick = onResetFlat
                 )
+
+                quickSwitchBar?.invoke()
 
                 Column(
                     modifier = Modifier

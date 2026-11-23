@@ -1,11 +1,12 @@
 package com.example.quicksettings
 
-import android.content.Context
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-
-import com.example.widget.EclipseAppWidgetProvider
+import com.example.R
+import com.example.domain.ListeningMode
+import com.example.sync.CompanionSyncBridge
 
 class EclipseTileService : TileService() {
 
@@ -16,43 +17,59 @@ class EclipseTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val prefs = getSharedPreferences(EclipseAppWidgetProvider.PREFS_NAME, Context.MODE_PRIVATE)
-        val current = prefs.getString(EclipseAppWidgetProvider.KEY_ACTIVE_MODE, "ANC") ?: "ANC"
-        val next = when (current) {
-            "ANC" -> "NORMAL"
-            "NORMAL" -> "TRANSPARENCY"
-            else -> "ANC"
+        val snapshot = CompanionSyncBridge.readSnapshot(this)
+        val next = when (snapshot.activeMode) {
+            ListeningMode.ANC -> ListeningMode.TRANSPARENCY
+            ListeningMode.TRANSPARENCY -> ListeningMode.NORMAL
+            ListeningMode.NORMAL -> ListeningMode.ANC
         }
-        prefs.edit().putString(EclipseAppWidgetProvider.KEY_ACTIVE_MODE, next).apply()
+        CompanionSyncBridge.dispatchModeFromSurface(this, next)
         updateTileState()
-        EclipseAppWidgetProvider.refreshAllWidgets(this)
     }
 
     private fun updateTileState() {
         val tile = qsTile ?: return
-        val prefs = getSharedPreferences("eclipse_widget_prefs", Context.MODE_PRIVATE)
-        val current = prefs.getString("active_mode", "ANC") ?: "ANC"
+        val snapshot = CompanionSyncBridge.readSnapshot(this)
 
-        when (current) {
-            "ANC" -> {
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_anc)
+
+        val batterySummary = if (snapshot.leftBattery != null && snapshot.rightBattery != null) {
+            "L ${snapshot.leftBattery}% R ${snapshot.rightBattery}%"
+        } else if (snapshot.leftBattery != null) {
+            "L ${snapshot.leftBattery}%"
+        } else if (snapshot.rightBattery != null) {
+            "R ${snapshot.rightBattery}%"
+        } else {
+            null
+        }
+
+        val connectionDetail = when {
+            snapshot.isConnected && batterySummary != null -> batterySummary
+            snapshot.isConnected && snapshot.isVirtualDemo -> "Demo active"
+            snapshot.isConnected -> "Connected"
+            else -> "Standby"
+        }
+
+        when (snapshot.activeMode) {
+            ListeningMode.ANC -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.label = "ANC On"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "Noise Reduction"
+                    tile.subtitle = "Noise Cancel • $connectionDetail"
                 }
             }
-            "NORMAL" -> {
-                tile.state = Tile.STATE_INACTIVE
-                tile.label = "ANC Off"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "Normal Mode"
-                }
-            }
-            "TRANSPARENCY" -> {
+            ListeningMode.TRANSPARENCY -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.label = "Transparency"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "Ambient Aware"
+                    tile.subtitle = "Ambient • $connectionDetail"
+                }
+            }
+            ListeningMode.NORMAL -> {
+                tile.state = Tile.STATE_INACTIVE
+                tile.label = "ANC Off"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    tile.subtitle = "Passive • $connectionDetail"
                 }
             }
         }

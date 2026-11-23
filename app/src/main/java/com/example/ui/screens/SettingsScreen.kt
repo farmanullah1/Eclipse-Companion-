@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -30,19 +32,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Preview
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
@@ -63,6 +70,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -78,6 +87,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.BatteryState
+import com.example.domain.FontScalePreference
 import com.example.domain.ListeningMode
 import com.example.domain.ReportedValue
 import com.example.ui.components.EarbudBatteryRow
@@ -96,6 +106,9 @@ import com.example.ui.theme.EarbudFinish
 import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class SettingsCategoryFilter(val label: String) {
     ALL("All"),
@@ -119,6 +132,8 @@ fun SettingsScreen(
     val darkScheduleEnabled by viewModel.darkScheduleEnabled.collectAsState()
     val darkScheduleStartHour by viewModel.darkScheduleStartHour.collectAsState()
     val darkScheduleEndHour by viewModel.darkScheduleEndHour.collectAsState()
+    val fontScalePreference by viewModel.fontScalePreference.collectAsState()
+    val onboardingState by viewModel.onboardingState.collectAsState()
     val earbudFinish by viewModel.earbudFinish.collectAsState()
     val activeEqProfile by viewModel.activeEqProfile.collectAsState()
     val eqImportError by viewModel.eqImportError.collectAsState()
@@ -132,6 +147,49 @@ fun SettingsScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(SettingsCategoryFilter.ALL) }
     val clipboardManager = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val exportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = viewModel.exportFullBackupJson()
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open destination file")
+                    }.isSuccess
+                }
+                if (ok) {
+                    viewModel.showNotification("Saved full Eclipse backup (.json)")
+                } else {
+                    viewModel.showNotification("Could not save backup file", isError = true)
+                }
+            }
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (raw.isNullOrBlank()) {
+                    viewModel.showNotification("Selected backup file was empty or unreadable", isError = true)
+                } else {
+                    viewModel.importFullBackupJson(raw)
+                }
+            }
+        }
+    }
 
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -142,13 +200,13 @@ fun SettingsScreen(
         catMatch && qMatch
     }
 
-    val showPreviewCard = matchesSection(SettingsCategoryFilter.THEME, "live theme preview light dark amoled contrast schedule mode")
-    val showAppearanceCard = matchesSection(SettingsCategoryFilter.THEME, "appearance system light dark amoled pure black dynamic color high contrast accessibility schedule evening night")
+    val showPreviewCard = matchesSection(SettingsCategoryFilter.THEME, "live theme preview light dark amoled contrast schedule mode typography scale")
+    val showAppearanceCard = matchesSection(SettingsCategoryFilter.THEME, "appearance system light dark amoled pure black dynamic color high contrast accessibility schedule evening night typography font scale readable")
     val showFinishCard = matchesSection(SettingsCategoryFilter.DEVICE, "hardware colorway finish titanium gold obsidian artwork earbuds")
     val showPaletteCard = matchesSection(SettingsCategoryFilter.THEME, "visual palette obsidian cyberpunk studio gold colors theme")
-    val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent")
-    val showEqPortabilityCard = matchesSection(SettingsCategoryFilter.AUDIO, "eq equalizer 10-band json export import backup presets audio")
-    val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start tour help manual guide")
+    val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent ear tip seal fit reminder cadence")
+    val showEqPortabilityCard = matchesSection(SettingsCategoryFilter.AUDIO, "eq equalizer 10-band json export import backup restore full settings file audio")
+    val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start checklist tour help manual guide")
     val showClearButton = matchesSection(SettingsCategoryFilter.DEVICE, "clear local data reset delete preferences")
 
     EclipseScreenScaffold(
@@ -559,6 +617,44 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Typography & Readability Scale Selector
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.FormatSize,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.settings_font_scale_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_font_scale_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EclipseFilterBar(scrollable = false) {
+                                FontScalePreference.entries.forEach { scale ->
+                                    EclipseFilterChip(
+                                        label = "${scale.label} (${(scale.multiplier * 100).toInt()}%)",
+                                        selected = fontScalePreference == scale,
+                                        onClick = { viewModel.setFontScalePreference(scale) },
+                                        showCheckWhenSelected = true,
+                                        modifier = Modifier.weight(1f),
+                                        testTag = "font_scale_${scale.name.lowercase()}"
+                                    )
+                                }
+                            }
                         }
                     }
                     }
@@ -784,129 +880,197 @@ fun SettingsScreen(
                     }
 
                     if (showBatteryCard) {
-                    // Battery Threshold Card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                            .padding(16.dp)
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                    // Battery Threshold & Fit Reminder Cadence Card
+                    EclipseMinimalCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_battery_alert_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$lowBattThreshold%",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_battery_alert_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Slider(
+                            value = lowBattThreshold.toFloat(),
+                            onValueChange = { newValue ->
+                                viewModel.setLowBatteryThreshold(newValue.toInt())
+                            },
+                            valueRange = 10f..40f,
+                            steps = 5,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("low_battery_threshold_slider")
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.NotificationsActive,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
                                 Text(
-                                    text = stringResource(R.string.settings_battery_alert_title),
+                                    text = stringResource(R.string.settings_fit_reminder_title),
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "$lowBattThreshold%",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = stringResource(R.string.settings_fit_reminder_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(R.string.settings_battery_alert_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Slider(
-                                value = lowBattThreshold.toFloat(),
-                                onValueChange = { newValue ->
-                                    viewModel.setLowBatteryThreshold(newValue.toInt())
-                                },
-                                valueRange = 10f..40f,
-                                steps = 5,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.secondary
-                                ),
-                                modifier = Modifier.testTag("low_battery_threshold_slider")
-                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        EclipseFilterBar(scrollable = false) {
+                            listOf(
+                                "Off" to 0,
+                                "14 Days" to 14,
+                                "30 Days" to 30
+                            ).forEach { (label, days) ->
+                                EclipseFilterChip(
+                                    label = label,
+                                    selected = onboardingState.fitReminderIntervalDays == days,
+                                    onClick = { viewModel.setFitReminderIntervalDays(days) },
+                                    showCheckWhenSelected = true,
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "fit_reminder_interval_$days"
+                                )
+                            }
                         }
                     }
                     }
 
                     if (showEqPortabilityCard) {
-                    // 10-Band EQ Profile Portability Card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                            .padding(16.dp)
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.GraphicEq,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.settings_eq_portability_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.settings_eq_portability_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    // Full Settings & EQ Backup (v2) Card
+                    EclipseMinimalCard(modifier = Modifier.testTag("full_backup_card")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Backup,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.settings_backup_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(R.string.settings_backup_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    exportFileLauncher.launch("eclipse-companion-backup.json")
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_backup_file_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
                             ) {
-                                Button(
-                                    onClick = {
-                                        val json = viewModel.exportCustomProfilesJson()
-                                        clipboardManager.setText(AnnotatedString(json))
-                                        viewModel.showNotification("EQ profiles JSON copied to clipboard")
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.primary
-                                    )
-                                ) {
-                                    Text(
-                                        text = "Export JSON",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
+                                Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save .json", style = MaterialTheme.typography.labelLarge)
+                            }
 
-                                Button(
-                                    onClick = { showImportDialog = true },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.primary
-                                    )
-                                ) {
-                                    Text(
-                                        text = "Import JSON",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("import_backup_file_button"),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                            ) {
+                                Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore File", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        val json = viewModel.exportFullBackupJson()
+                                        clipboardManager.setText(AnnotatedString(json))
+                                        viewModel.showNotification("Full backup JSON copied to clipboard")
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("copy_full_backup_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                ),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                            ) {
+                                Text("Copy JSON", style = MaterialTheme.typography.labelLarge)
+                            }
+
+                            Button(
+                                onClick = { showImportDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("paste_full_backup_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                ),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                            ) {
+                                Text("Paste JSON", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -914,62 +1078,54 @@ fun SettingsScreen(
 
                     if (showPrivacyCard) {
                     // Privacy Policy & Permissions Card
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                            .padding(16.dp)
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Security,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.settings_privacy_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = stringResource(R.string.settings_privacy_body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    EclipseMinimalCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.replayQuickStart()
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("replay_quick_start_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.primary
-                                ),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Replay,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.settings_replay_tour),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.settings_privacy_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_privacy_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.replayOnboardingChecklist()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("replay_quick_start_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Replay,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Show Setup Checklist (${onboardingState.completedCount}/${onboardingState.totalCount})",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = {
@@ -996,10 +1152,9 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
-                        }
-                    }
                     }
                 }
+            }
             }
 
             val hasLeftCards = showPreviewCard || showAppearanceCard || showFinishCard
@@ -1128,7 +1283,7 @@ fun SettingsScreen(
             },
             title = {
                 Text(
-                    text = "Import 10-Band EQ JSON",
+                    text = "Restore Backup / EQ JSON",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -1136,7 +1291,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        text = "Paste a valid 10-band EQ JSON profile array below to add to your custom profiles:",
+                        text = "Paste an Eclipse v2 Full Backup object ({...}) or a v1 EQ preset array ([...]):",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1164,7 +1319,7 @@ fun SettingsScreen(
                             .testTag("settings_eq_import_input"),
                         placeholder = {
                             Text(
-                                text = "[{\"name\": \"My Preset\", \"bands\": [...]}]",
+                                text = "{\"schema\":\"eclipse_companion_backup\",\"version\":2,...}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodySmall
                             )

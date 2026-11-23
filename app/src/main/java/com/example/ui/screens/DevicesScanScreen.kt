@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +44,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -62,16 +67,22 @@ import com.example.R
 import com.example.bluetooth.Compatibility
 import com.example.bluetooth.NearbyDevice
 import com.example.domain.AppError
+import com.example.domain.AudioCodecInfo
 import com.example.domain.ConnectionPhase
 import com.example.domain.ErrorScope
 import com.example.domain.ErrorSeverity
+import com.example.domain.LinkStabilityState
+import com.example.domain.LinkStabilityStatus
 import com.example.domain.RecoveryActionType
 import com.example.domain.SignalQualityState
 import com.example.ui.components.EclipseArtwork
+import com.example.ui.components.EclipseCodecBadge
 import com.example.ui.components.EclipseInlineErrorBanner
 import com.example.ui.components.EclipseMinimalCard
+import com.example.ui.components.EclipseSectionLabel
 import com.example.ui.components.EclipseSignalMeter
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStatusPill
 import com.example.ui.components.EclipseTopBar
 import com.example.ui.theme.EarbudFinish
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -88,6 +99,8 @@ fun DevicesScanScreen(
     val nearbyDevices by viewModel.bluetoothRepository.nearbyDevices.collectAsState()
     val earbudFinish by viewModel.earbudFinish.collectAsState()
     val signalQuality by viewModel.signalQualityState.collectAsState()
+    val audioCodecInfo by viewModel.audioCodecInfo.collectAsState()
+    val linkStabilityState by viewModel.linkStabilityState.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
@@ -141,7 +154,7 @@ fun DevicesScanScreen(
     ) {
         EclipseTopBar(
             title = stringResource(R.string.title_devices),
-            onBack = { viewModel.navigateTo(AppScreen.HOME) },
+            onBack = { viewModel.navigateBack() },
             trailingIcon = Icons.Default.Tune,
             trailingContentDescription = stringResource(R.string.title_diagnostics),
             trailingTestTag = "scan_diagnostics_button",
@@ -207,6 +220,16 @@ fun DevicesScanScreen(
                                     viewModel.connectVirtualDemoDevice()
                                 }
                             )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            CodecAndLinkGuardCard(
+                                codecInfo = audioCodecInfo,
+                                linkStability = linkStabilityState,
+                                isConnected = isConnected,
+                                borderWidth = eclipseColors.cardBorderWidth,
+                                onToggleGuard = { viewModel.setLinkStabilityGuard(it) },
+                                onRefreshLink = { viewModel.triggerLinkRefresh() },
+                                onReconnect = { viewModel.reconnectLastDevice() }
+                            )
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                         if (nearbyDevices.isNotEmpty()) {
@@ -255,6 +278,16 @@ fun DevicesScanScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 viewModel.connectVirtualDemoDevice()
                             }
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        CodecAndLinkGuardCard(
+                            codecInfo = audioCodecInfo,
+                            linkStability = linkStabilityState,
+                            isConnected = isConnected,
+                            borderWidth = eclipseColors.cardBorderWidth,
+                            onToggleGuard = { viewModel.setLinkStabilityGuard(it) },
+                            onRefreshLink = { viewModel.triggerLinkRefresh() },
+                            onReconnect = { viewModel.reconnectLastDevice() }
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                     }
@@ -629,3 +662,124 @@ private fun requestScanPermissions(
     }
     launcher.launch(perms)
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodecAndLinkGuardCard(
+    codecInfo: AudioCodecInfo,
+    linkStability: LinkStabilityState,
+    isConnected: Boolean,
+    borderWidth: androidx.compose.ui.unit.Dp,
+    onToggleGuard: (Boolean) -> Unit,
+    onRefreshLink: () -> Unit,
+    onReconnect: () -> Unit
+) {
+    EclipseMinimalCard(modifier = Modifier.testTag("scan_codec_link_card")) {
+        EclipseSectionLabel(text = stringResource(R.string.codec_link_title).uppercase())
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.codec_link_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            EclipseCodecBadge(
+                codecInfo = codecInfo,
+                stabilityStatus = linkStability.status,
+                modifier = Modifier.testTag("scan_codec_badge")
+            )
+            EclipseStatusPill(
+                text = "Drops: ${linkStability.dropoutCount}",
+                mono = true
+            )
+            EclipseStatusPill(
+                text = "Recoveries: ${linkStability.recoveryCount}",
+                mono = true
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = linkStability.summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.link_guard_toggle_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.link_guard_toggle_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = linkStability.guardEnabled,
+                onCheckedChange = onToggleGuard,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.testTag("scan_link_guard_switch")
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+        ) {
+            OutlinedButton(
+                onClick = onRefreshLink,
+                enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("scan_refresh_link_button")
+            ) {
+                Text(stringResource(R.string.link_refresh_cta), style = MaterialTheme.typography.labelMedium)
+            }
+            if (!isConnected) {
+                Button(
+                    onClick = onReconnect,
+                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("scan_reconnect_button")
+                ) {
+                    Text(stringResource(R.string.link_reconnect_cta), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+

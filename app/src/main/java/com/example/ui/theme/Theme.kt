@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.domain.FontScalePreference
 
 fun isWithinDarkSchedule(currentHour: Int, startHour: Int, endHour: Int): Boolean {
     val h = currentHour.coerceIn(0, 23)
@@ -379,6 +380,7 @@ fun MyApplicationTheme(
     amoledDark: Boolean = false,
     dynamicColor: Boolean = false,
     highContrast: Boolean = false,
+    fontScale: FontScalePreference = FontScalePreference.STANDARD,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -547,7 +549,7 @@ fun MyApplicationTheme(
     CompositionLocalProvider(LocalEclipseColors provides extendedColors) {
         MaterialTheme(
             colorScheme = animatedScheme,
-            typography = Typography,
+            typography = buildTypography(fontScale),
             content = content
         )
     }

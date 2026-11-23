@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.FontScalePreference
 
 val SpaceGroteskFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
@@ -28,101 +29,122 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-val Typography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.4).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = SpaceGroteskFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.15.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        letterSpacing = 0.2.sp,
-        fontFeatureSettings = "tnum"
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp,
-        fontFeatureSettings = "tnum"
-    ),
-    labelSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.6.sp,
-        fontFeatureSettings = "tnum"
+fun buildTypography(scale: FontScalePreference = FontScalePreference.STANDARD): Typography {
+    val m = scale.multiplier
+    return Typography(
+        displayLarge = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (44f * m).sp,
+            lineHeight = (50f * m).sp,
+            letterSpacing = (-0.75).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        displayMedium = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (36f * m).sp,
+            lineHeight = (42f * m).sp,
+            letterSpacing = (-0.6).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        displaySmall = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (32f * m).sp,
+            lineHeight = (38f * m).sp,
+            letterSpacing = (-0.5).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (28f * m).sp,
+            lineHeight = (34f * m).sp,
+            letterSpacing = (-0.4).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (24f * m).sp,
+            lineHeight = (30f * m).sp,
+            letterSpacing = (-0.25).sp
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (21f * m).sp,
+            lineHeight = (27f * m).sp,
+            letterSpacing = (-0.1).sp
+        ),
+        titleLarge = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (19f * m).sp,
+            lineHeight = (25f * m).sp,
+            letterSpacing = 0.sp
+        ),
+        titleMedium = TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (16f * m).sp,
+            lineHeight = (22f * m).sp,
+            letterSpacing = 0.1.sp
+        ),
+        titleSmall = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (14f * m).sp,
+            lineHeight = (20f * m).sp,
+            letterSpacing = 0.1.sp
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (16f * m).sp,
+            lineHeight = (24f * m).sp,
+            letterSpacing = 0.15.sp
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (14f * m).sp,
+            lineHeight = (20f * m).sp,
+            letterSpacing = 0.15.sp
+        ),
+        bodySmall = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = (12f * m).sp,
+            lineHeight = (17f * m).sp,
+            letterSpacing = 0.2.sp,
+            fontFeatureSettings = "tnum"
+        ),
+        labelLarge = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (14f * m).sp,
+            lineHeight = (20f * m).sp,
+            letterSpacing = 0.2.sp
+        ),
+        labelMedium = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (12f * m).sp,
+            lineHeight = (16f * m).sp,
+            letterSpacing = 0.4.sp,
+            fontFeatureSettings = "tnum"
+        ),
+        labelSmall = TextStyle(
+            fontFamily = PlusJakartaSansFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (11f * m).sp,
+            lineHeight = (14f * m).sp,
+            letterSpacing = 0.6.sp,
+            fontFeatureSettings = "tnum"
+        )
     )
-)
+}
+
+val Typography = buildTypography(FontScalePreference.STANDARD)

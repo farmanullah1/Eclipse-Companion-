@@ -3,9 +3,9 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#1E2024"
+    android:background="@drawable/widget_card_bg"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <!-- Header Row -->
     <LinearLayout
@@ -19,8 +19,10 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:text="RONiN ECLIPSE"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -28,8 +30,13 @@
             android:id="@+id/widget_status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="READY"
-            android:textColor="#9EA0A6"
+            android:background="@drawable/widget_pill_bg"
+            android:paddingLeft="8dp"
+            android:paddingTop="3dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="3dp"
+            android:text="STANDBY"
+            android:textColor="@color/widget_text_secondary"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -38,18 +45,17 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:layout_marginBottom="8dp"
         android:gravity="center"
         android:orientation="horizontal">
 
-        <!-- Left Battery -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:background="#2A2D35"
+            android:background="@drawable/widget_pill_bg"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="6dp">
@@ -58,27 +64,27 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="LEFT"
-                android:textColor="#9EA0A6"
-                android:textSize="9sp" />
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="9sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_battery_left"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="--"
-                android:textColor="#818CF8"
+                android:textColor="@color/widget_accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Right Battery -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
-            android:background="#2A2D35"
+            android:background="@drawable/widget_pill_bg"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="6dp">
@@ -87,26 +93,26 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="RIGHT"
-                android:textColor="#9EA0A6"
-                android:textSize="9sp" />
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="9sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_battery_right"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="--"
-                android:textColor="#818CF8"
+                android:textColor="@color/widget_accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Case Battery -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_weight="1"
-            android:background="#2A2D35"
+            android:background="@drawable/widget_pill_bg"
             android:gravity="center"
             android:orientation="vertical"
             android:padding="6dp">
@@ -115,18 +121,68 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="CASE"
-                android:textColor="#9EA0A6"
-                android:textSize="9sp" />
+                android:textColor="@color/widget_text_secondary"
+                android:textSize="9sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/widget_battery_case"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="--"
-                android:textColor="#818CF8"
+                android:textColor="@color/widget_accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- EQ, Codec & Quick Action Pills Strip -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_eq_codec"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:text="EQ: Signature • Standby"
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/widget_btn_fit"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/widget_pill_bg"
+            android:gravity="center"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:text="FIT"
+            android:textColor="@color/widget_text_primary"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_btn_scene"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:background="@drawable/widget_pill_bg"
+            android:gravity="center"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:text="SCENE ↻"
+            android:textColor="@color/widget_accent"
+            android:textSize="10sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- Quick Mode Buttons Row -->
@@ -138,40 +194,40 @@
         <TextView
             android:id="@+id/widget_btn_anc"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="48dp"
             android:layout_marginEnd="3dp"
             android:layout_weight="1"
-            android:background="#5D5FEF"
+            android:background="@drawable/widget_btn_active_bg"
             android:gravity="center"
             android:text="ANC"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_on_active"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_off"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="48dp"
             android:layout_marginStart="2dp"
             android:layout_marginEnd="2dp"
             android:layout_weight="1"
-            android:background="#2E313A"
+            android:background="@drawable/widget_btn_inactive_bg"
             android:gravity="center"
             android:text="OFF"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_text_primary"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_trans"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="48dp"
             android:layout_marginStart="3dp"
             android:layout_weight="1"
-            android:background="#2E313A"
+            android:background="@drawable/widget_btn_inactive_bg"
             android:gravity="center"
             android:text="TRANS"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_text_primary"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

@@ -74,6 +74,7 @@ import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioQuickSwitchBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
@@ -130,7 +131,17 @@ fun ChannelLatencyScreen(
         onBack = {
             autoMetronomeRunning = false
             viewModel.stopFrequencySweep()
-            viewModel.navigateTo(AppScreen.HOME)
+            viewModel.navigateBack()
+        },
+        subHeaderContent = {
+            EclipseStudioQuickSwitchBar(
+                currentScreen = AppScreen.CHANNEL_LATENCY,
+                onSelectStudioTab = {
+                    autoMetronomeRunning = false
+                    viewModel.stopFrequencySweep()
+                    viewModel.navigateStudioTab(it)
+                }
+            )
         },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
         onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },

@@ -44,10 +44,13 @@ import com.example.R
 import com.example.audio.ToolMode
 import com.example.domain.ErrorScope
 import com.example.ui.components.EclipseArtwork
+import com.example.ui.components.EclipseFilterBar
+import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseSectionLabel
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioQuickSwitchBar
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -59,6 +62,7 @@ fun EarTipFitTestScreen(
     val soundMode by viewModel.soundToolsEngine.currentMode.collectAsState()
     val fitProgress by viewModel.fitTestProgress.collectAsState()
     val earbudFinish by viewModel.earbudFinish.collectAsState()
+    val onboardingState by viewModel.onboardingState.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
     val isTesting = soundMode == ToolMode.FIT_TEST
     val fitResult by viewModel.fitTestResult.collectAsState()
@@ -68,7 +72,16 @@ fun EarTipFitTestScreen(
         title = stringResource(R.string.title_fit_test),
         onBack = {
             viewModel.stopSoundTool()
-            viewModel.navigateTo(AppScreen.HOME)
+            viewModel.navigateBack()
+        },
+        subHeaderContent = {
+            EclipseStudioQuickSwitchBar(
+                currentScreen = AppScreen.FIT_TEST,
+                onSelectStudioTab = {
+                    viewModel.stopSoundTool()
+                    viewModel.navigateStudioTab(it)
+                }
+            )
         },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
         onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },
@@ -180,6 +193,35 @@ fun EarTipFitTestScreen(
                         text = if (fitResult != null) "Retest Seal" else "Begin Seal Test",
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+
+                EclipseMinimalCard(modifier = Modifier.testTag("fit_reminder_schedule_card")) {
+                    EclipseSectionLabel(text = stringResource(R.string.settings_fit_reminder_title).uppercase())
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val daysAgo = onboardingState.daysSinceLastFitTest(System.currentTimeMillis())
+                    val historyText = when (daysAgo) {
+                        null -> "No acoustic seal check recorded yet on this device."
+                        0 -> "Last checked today • Reminder cadence: ${if (onboardingState.fitReminderIntervalDays == 0) "Off" else "every ${onboardingState.fitReminderIntervalDays}d"}"
+                        1 -> "Last checked 1 day ago • Reminder cadence: ${if (onboardingState.fitReminderIntervalDays == 0) "Off" else "every ${onboardingState.fitReminderIntervalDays}d"}"
+                        else -> "Last checked $daysAgo days ago • Reminder cadence: ${if (onboardingState.fitReminderIntervalDays == 0) "Off" else "every ${onboardingState.fitReminderIntervalDays}d"}"
+                    }
+                    Text(
+                        text = historyText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    EclipseFilterBar(scrollable = false) {
+                        listOf(0 to "Off", 14 to "14 Days", 30 to "30 Days").forEach { (days, label) ->
+                            EclipseFilterChip(
+                                label = label,
+                                selected = onboardingState.fitReminderIntervalDays == days,
+                                onClick = { viewModel.setFitReminderIntervalDays(days) },
+                                showCheckWhenSelected = true,
+                                testTag = "fit_screen_reminder_$days"
+                            )
+                        }
+                    }
                 }
             }
         }

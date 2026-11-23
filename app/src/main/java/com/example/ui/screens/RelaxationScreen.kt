@@ -101,7 +101,7 @@ fun RelaxationScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_relaxation),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         inlineError = audioError,
         onErrorRecovery = { viewModel.clearError(ErrorScope.AUDIO_TOOLS) },
         onErrorDismiss = { viewModel.clearError(ErrorScope.AUDIO_TOOLS) },

@@ -86,7 +86,7 @@ fun FindMyEarbudsScreen(
         title = stringResource(R.string.title_find_earbuds),
         onBack = {
             viewModel.stopSoundTool()
-            viewModel.navigateTo(AppScreen.HOME)
+            viewModel.navigateBack()
         },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
         onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },

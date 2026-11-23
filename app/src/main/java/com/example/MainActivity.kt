@@ -1,23 +1,22 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -66,6 +65,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +80,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.domain.NavigationDeepLinkContract
 import com.example.ui.screens.CallVoiceStudioScreen
 import com.example.ui.screens.ChannelLatencyScreen
 import com.example.ui.screens.DevicesScanScreen
@@ -104,6 +110,7 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.isWithinDarkSchedule
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+import com.example.viewmodel.NavCommand
 import kotlinx.coroutines.delay
 import java.util.Calendar
 
@@ -149,10 +156,12 @@ private val TOP_LEVEL_NAV_ITEMS = listOf(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val pendingDeepLinkDestination = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureDeepLinkIntent(intent)
 
         setContent {
             val activeTheme by viewModel.activeTheme.collectAsState()
@@ -160,6 +169,7 @@ class MainActivity : ComponentActivity() {
             val amoledDark by viewModel.amoledDarkEnabled.collectAsState()
             val dynamicColor by viewModel.dynamicColorEnabled.collectAsState()
             val highContrast by viewModel.highContrastEnabled.collectAsState()
+            val fontScale by viewModel.fontScalePreference.collectAsState()
             val darkScheduleEnabled by viewModel.darkScheduleEnabled.collectAsState()
             val scheduleStartHour by viewModel.darkScheduleStartHour.collectAsState()
             val scheduleEndHour by viewModel.darkScheduleEndHour.collectAsState()
@@ -197,15 +207,76 @@ class MainActivity : ComponentActivity() {
                 darkTheme = isDark,
                 amoledDark = amoledDark,
                 dynamicColor = dynamicColor,
-                highContrast = highContrast
+                highContrast = highContrast,
+                fontScale = fontScale
             ) {
-                val currentScreen by viewModel.currentScreen.collectAsState()
-                val notification by viewModel.notification.collectAsState()
-
-                BackHandler(enabled = currentScreen != AppScreen.HOME) {
-                    viewModel.navigateTo(AppScreen.HOME)
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentScreen = remember(backStackEntry) {
+                    val route = backStackEntry?.destination?.route
+                    AppScreen.entries.firstOrNull { it.name == route } ?: AppScreen.HOME
                 }
 
+                LaunchedEffect(currentScreen) {
+                    viewModel.onScreenEntered(currentScreen)
+                }
+
+                LaunchedEffect(navController) {
+                    viewModel.navCommands.collect { cmd ->
+                        when (cmd) {
+                            is NavCommand.Navigate -> {
+                                val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                if (currentRoute != cmd.screen.name) {
+                                    navController.navigate(cmd.screen.name) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
+                            is NavCommand.SwitchTopLevelTab -> {
+                                val startId = navController.graph.findStartDestination().id
+                                navController.navigate(cmd.screen.name) {
+                                    popUpTo(startId) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                            is NavCommand.SwitchStudioTab -> {
+                                navController.navigate(cmd.screen.name) {
+                                    popUpTo(AppScreen.HOME.name) {
+                                        inclusive = false
+                                    }
+                                    launchSingleTop = true
+                                }
+                            }
+                            NavCommand.PopBack -> {
+                                if (!navController.popBackStack()) {
+                                    navController.navigate(AppScreen.HOME.name) {
+                                        popUpTo(AppScreen.HOME.name) { inclusive = true }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val deepLinkDest = pendingDeepLinkDestination.value
+                LaunchedEffect(deepLinkDest, navController) {
+                    if (deepLinkDest != null) {
+                        val validRoute = AppScreen.entries.firstOrNull { it.name == deepLinkDest }?.name
+                        if (validRoute != null) {
+                            val startId = navController.graph.findStartDestination().id
+                            navController.navigate(validRoute) {
+                                popUpTo(startId) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                        pendingDeepLinkDestination.value = null
+                    }
+                }
+
+                val notification by viewModel.notification.collectAsState()
                 LaunchedEffect(notification) {
                     if (notification != null) {
                         delay(3200)
@@ -229,7 +300,7 @@ class MainActivity : ComponentActivity() {
                                 if (!isWideScreen) {
                                     AppBottomNavigationBar(
                                         currentScreen = currentScreen,
-                                        onSelectScreen = { viewModel.navigateTo(it) }
+                                        onSelectScreen = { viewModel.navigateTopLevelTab(it) }
                                     )
                                 }
                             }
@@ -243,7 +314,7 @@ class MainActivity : ComponentActivity() {
                                 if (isWideScreen) {
                                     AppNavigationRail(
                                         currentScreen = currentScreen,
-                                        onSelectScreen = { viewModel.navigateTo(it) }
+                                        onSelectScreen = { viewModel.navigateTopLevelTab(it) }
                                     )
                                 }
 
@@ -258,36 +329,41 @@ class MainActivity : ComponentActivity() {
                                             .fillMaxSize()
                                             .widthIn(max = 960.dp)
                                     ) {
-                                        AnimatedContent(
-                                            targetState = currentScreen,
-                                            transitionSpec = {
-                                                val enterOffsetY = if (targetState == AppScreen.HOME) -20 else 20
-                                                (fadeIn(tween(180)) + slideInVertically(tween(200)) { enterOffsetY })
-                                                    .togetherWith(fadeOut(tween(120)))
+                                        NavHost(
+                                            navController = navController,
+                                            startDestination = AppScreen.HOME.name,
+                                            enterTransition = {
+                                                fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 12 }
                                             },
-                                            label = "screen_transition"
-                                        ) { targetScreen ->
-                                            when (targetScreen) {
-                                                AppScreen.HOME -> HomeScreen(viewModel = viewModel)
-                                                AppScreen.SCAN -> DevicesScanScreen(viewModel = viewModel)
-                                                AppScreen.SOUND_SETTINGS -> SoundSettingsScreen(viewModel = viewModel)
-                                                AppScreen.TOUCH_SETTINGS -> TouchSettingsScreen(viewModel = viewModel)
-                                                AppScreen.HEARING_ASSIST -> HearingAssistScreen(viewModel = viewModel)
-                                                AppScreen.RELAXATION -> RelaxationScreen(viewModel = viewModel)
-                                                AppScreen.SOUND_TOOLS -> SoundToolsScreen(viewModel = viewModel)
-                                                AppScreen.DIAGNOSTICS -> DiagnosticsScreen(viewModel = viewModel)
-                                                AppScreen.HELP -> HelpScreen(viewModel = viewModel)
-                                                AppScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
-                                                AppScreen.PRODUCTS -> ProductsScreen(viewModel = viewModel)
-                                                AppScreen.TIPS -> TipsScreen(viewModel = viewModel)
-                                                AppScreen.EQUALIZER -> EqualizerScreen(viewModel = viewModel)
-                                                AppScreen.FIND_MY_EARBUDS -> FindMyEarbudsScreen(viewModel = viewModel)
-                                                AppScreen.FIT_TEST -> EarTipFitTestScreen(viewModel = viewModel)
-                                                AppScreen.HEARING_HEALTH -> HearingHealthScreen(viewModel = viewModel)
-                                                AppScreen.SPATIAL_AUDIO -> SpatialAudioScreen(viewModel = viewModel)
-                                                AppScreen.CHANNEL_LATENCY -> ChannelLatencyScreen(viewModel = viewModel)
-                                                AppScreen.CALL_VOICE_STUDIO -> CallVoiceStudioScreen(viewModel = viewModel)
+                                            exitTransition = {
+                                                fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { -it / 16 }
+                                            },
+                                            popEnterTransition = {
+                                                fadeIn(tween(200)) + slideInHorizontally(tween(220)) { -it / 12 }
+                                            },
+                                            popExitTransition = {
+                                                fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { it / 10 }
                                             }
+                                        ) {
+                                            composable(AppScreen.HOME.name) { HomeScreen(viewModel = viewModel) }
+                                            composable(AppScreen.SCAN.name) { DevicesScanScreen(viewModel = viewModel) }
+                                            composable(AppScreen.SOUND_SETTINGS.name) { SoundSettingsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.TOUCH_SETTINGS.name) { TouchSettingsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.HEARING_ASSIST.name) { HearingAssistScreen(viewModel = viewModel) }
+                                            composable(AppScreen.RELAXATION.name) { RelaxationScreen(viewModel = viewModel) }
+                                            composable(AppScreen.SOUND_TOOLS.name) { SoundToolsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.DIAGNOSTICS.name) { DiagnosticsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.HELP.name) { HelpScreen(viewModel = viewModel) }
+                                            composable(AppScreen.SETTINGS.name) { SettingsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.PRODUCTS.name) { ProductsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.TIPS.name) { TipsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.EQUALIZER.name) { EqualizerScreen(viewModel = viewModel) }
+                                            composable(AppScreen.FIND_MY_EARBUDS.name) { FindMyEarbudsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.FIT_TEST.name) { EarTipFitTestScreen(viewModel = viewModel) }
+                                            composable(AppScreen.HEARING_HEALTH.name) { HearingHealthScreen(viewModel = viewModel) }
+                                            composable(AppScreen.SPATIAL_AUDIO.name) { SpatialAudioScreen(viewModel = viewModel) }
+                                            composable(AppScreen.CHANNEL_LATENCY.name) { ChannelLatencyScreen(viewModel = viewModel) }
+                                            composable(AppScreen.CALL_VOICE_STUDIO.name) { CallVoiceStudioScreen(viewModel = viewModel) }
                                         }
                                     }
                                 }
@@ -380,6 +456,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLinkIntent(intent)
+    }
+
+    private fun captureDeepLinkIntent(intent: Intent?) {
+        if (intent == null) return
+        val dest = NavigationDeepLinkContract.resolveDestinationName(
+            destinationExtra = intent.getStringExtra(NavigationDeepLinkContract.EXTRA_LAUNCH_DESTINATION),
+            action = intent.action
+        )
+        if (dest != null) {
+            pendingDeepLinkDestination.value = dest
         }
     }
 

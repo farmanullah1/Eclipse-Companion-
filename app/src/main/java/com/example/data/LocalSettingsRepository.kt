@@ -9,19 +9,31 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AudioScene
+import com.example.domain.AutomationTriggerType
+import com.example.domain.DailyDoseAccumulator
+import com.example.domain.DailyDoseLedger
+import com.example.domain.DeviceAcousticProfile
 import com.example.domain.DeviceTouchSettings
 import com.example.domain.EarbudSide
 import com.example.domain.EarbudTouchConfig
 import com.example.domain.EqBand
 import com.example.domain.EqPresetCategory
 import com.example.domain.EqProfile
+import com.example.domain.FontScalePreference
+import com.example.domain.FullBackupPayload
 import com.example.domain.ListeningMode
+import com.example.domain.OnboardingChecklistState
+import com.example.domain.OnboardingStep
+import com.example.domain.ProfileAutomationRule
 import com.example.domain.TouchAction
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.EarbudFinish
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.core.longPreferencesKey
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,7 +59,15 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         val DARK_SCHEDULE_START = intPreferencesKey("pref_dark_schedule_start")
         val DARK_SCHEDULE_END = intPreferencesKey("pref_dark_schedule_end")
         val HIGH_CONTRAST = booleanPreferencesKey("pref_high_contrast")
+        val FONT_SCALE = stringPreferencesKey("pref_font_scale")
         val QUICK_START_DISMISSED = booleanPreferencesKey("pref_quick_start_dismissed")
+        val ONBOARDING_STEPS_JSON = stringPreferencesKey("pref_onboarding_steps_json")
+        val ONBOARDING_COLLAPSED = booleanPreferencesKey("pref_onboarding_collapsed")
+        val ONBOARDING_DISMISSED = booleanPreferencesKey("pref_onboarding_dismissed")
+        val FIT_REMINDER_DAYS = intPreferencesKey("pref_fit_reminder_days")
+        val LAST_FIT_TEST_MS = longPreferencesKey("pref_last_fit_test_ms")
+        val AUTOMATION_RULES_JSON = stringPreferencesKey("pref_automation_rules_json")
+        val LINK_STABILITY_GUARD = booleanPreferencesKey("pref_link_stability_guard")
         val CHANNEL_BALANCE = floatPreferencesKey("pref_channel_balance")
         val CARE_TIMESTAMPS_JSON = stringPreferencesKey("pref_care_timestamps_json")
         val ACTIVE_SCENE_ID = stringPreferencesKey("pref_active_scene_id")
@@ -57,6 +77,8 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         val SMART_CHARGE_GUARD = booleanPreferencesKey("pref_smart_charge_guard")
         val SLEEP_AUTO_FADE = booleanPreferencesKey("pref_sleep_auto_fade")
         val CALL_VOICE_PRESET = stringPreferencesKey("pref_call_voice_preset")
+        val DEVICE_PROFILES_JSON = stringPreferencesKey("pref_device_profiles_json")
+        val DAILY_DOSE_JSON = stringPreferencesKey("pref_daily_dose_json")
     }
 
     override val preferredListeningMode: Flow<ListeningMode?> = context.dataStore.data.map { prefs ->
@@ -123,8 +145,55 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         prefs[Keys.HIGH_CONTRAST] ?: false
     }
 
+    override val fontScalePreference: Flow<FontScalePreference> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.FONT_SCALE]
+        if (raw != null) {
+            try { FontScalePreference.valueOf(raw) } catch (_: Exception) { FontScalePreference.STANDARD }
+        } else {
+            FontScalePreference.STANDARD
+        }
+    }
+
     override val quickStartDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[Keys.QUICK_START_DISMISSED] ?: false
+    }
+
+    override val onboardingState: Flow<OnboardingChecklistState> = context.dataStore.data.map { prefs ->
+        val rawSteps = prefs[Keys.ONBOARDING_STEPS_JSON]
+        val steps = if (!rawSteps.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(rawSteps)
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                }
+            } catch (_: Exception) {
+                emptySet()
+            }
+        } else {
+            emptySet()
+        }
+        OnboardingChecklistState(
+            completedStepIds = steps,
+            isCollapsed = prefs[Keys.ONBOARDING_COLLAPSED] ?: false,
+            isDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: (prefs[Keys.QUICK_START_DISMISSED] ?: false),
+            fitReminderIntervalDays = (prefs[Keys.FIT_REMINDER_DAYS] ?: 14).coerceIn(0, 90),
+            lastFitTestEpochMs = prefs[Keys.LAST_FIT_TEST_MS]
+        )
+    }
+
+    override val automationRules: Flow<List<ProfileAutomationRule>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.AUTOMATION_RULES_JSON]
+        if (!raw.isNullOrBlank()) {
+            deserializeAutomationRules(raw)
+        } else {
+            ProfileAutomationRule.DEFAULTS
+        }
+    }
+
+    override val linkStabilityGuardEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.LINK_STABILITY_GUARD] ?: true
     }
 
     override val channelBalance: Flow<Float> = context.dataStore.data.map { prefs ->
@@ -218,6 +287,28 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         prefs[Keys.CALL_VOICE_PRESET] ?: com.example.domain.CallVoicePreset.CRISP_VOICE.name
     }
 
+    override val deviceProfiles: Flow<Map<String, DeviceAcousticProfile>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.DEVICE_PROFILES_JSON]
+        if (!raw.isNullOrBlank()) deserializeDeviceProfiles(raw) else emptyMap()
+    }
+
+    override val dailyDoseLedger: Flow<DailyDoseLedger> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.DAILY_DOSE_JSON]
+        val today = DailyDoseAccumulator.currentEpochDay()
+        val parsed = if (!raw.isNullOrBlank()) deserializeDailyDoseLedger(raw) else null
+        if (parsed != null && parsed.epochDay == today) {
+            parsed
+        } else {
+            DailyDoseLedger(
+                epochDay = today,
+                accumulatedDosePercent = 0f,
+                listeningSeconds = 0,
+                peakEstimatedDba = 42,
+                lastUpdatedEpochMs = System.currentTimeMillis()
+            )
+        }
+    }
+
     override suspend fun setPreferredListeningMode(mode: ListeningMode?) {
         context.dataStore.edit { prefs ->
             if (mode != null) prefs[Keys.PREFERRED_MODE] = mode.name
@@ -284,9 +375,80 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
+    override suspend fun setFontScalePreference(scale: FontScalePreference) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FONT_SCALE] = scale.name
+        }
+    }
+
     override suspend fun setQuickStartDismissed(dismissed: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.QUICK_START_DISMISSED] = dismissed
+            prefs[Keys.ONBOARDING_DISMISSED] = dismissed
+        }
+    }
+
+    override suspend fun markOnboardingStepCompleted(step: OnboardingStep) {
+        context.dataStore.edit { prefs ->
+            val currentRaw = prefs[Keys.ONBOARDING_STEPS_JSON]
+            val set = mutableSetOf<String>()
+            if (!currentRaw.isNullOrBlank()) {
+                try {
+                    val arr = JSONArray(currentRaw)
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotBlank() }?.let { set.add(it) }
+                    }
+                } catch (_: Exception) {}
+            }
+            set.add(step.id)
+            val outArr = JSONArray()
+            set.forEach { outArr.put(it) }
+            prefs[Keys.ONBOARDING_STEPS_JSON] = outArr.toString()
+        }
+    }
+
+    override suspend fun setOnboardingCollapsed(collapsed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_COLLAPSED] = collapsed
+        }
+    }
+
+    override suspend fun setOnboardingDismissed(dismissed: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_DISMISSED] = dismissed
+            prefs[Keys.QUICK_START_DISMISSED] = dismissed
+        }
+    }
+
+    override suspend fun resetOnboardingChecklist() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ONBOARDING_DISMISSED] = false
+            prefs[Keys.QUICK_START_DISMISSED] = false
+            prefs[Keys.ONBOARDING_COLLAPSED] = false
+        }
+    }
+
+    override suspend fun setFitReminderIntervalDays(days: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FIT_REMINDER_DAYS] = days.coerceIn(0, 90)
+        }
+    }
+
+    override suspend fun recordFitTestTimestamp(epochMs: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_FIT_TEST_MS] = epochMs
+        }
+    }
+
+    override suspend fun saveAutomationRules(rules: List<ProfileAutomationRule>) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUTOMATION_RULES_JSON] = serializeAutomationRules(rules)
+        }
+    }
+
+    override suspend fun setLinkStabilityGuardEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LINK_STABILITY_GUARD] = enabled
         }
     }
 
@@ -419,6 +581,182 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
+    override suspend fun saveDeviceProfile(profile: DeviceAcousticProfile) {
+        val normKey = DeviceAcousticProfile.normalizeAddress(profile.normalizedAddress) ?: return
+        context.dataStore.edit { prefs ->
+            val currentMap = prefs[Keys.DEVICE_PROFILES_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { deserializeDeviceProfiles(it) }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            currentMap[normKey] = profile.copy(
+                normalizedAddress = normKey,
+                ancStrengthPercent = profile.ancStrengthPercent.coerceIn(25, 100)
+            )
+            prefs[Keys.DEVICE_PROFILES_JSON] = serializeDeviceProfiles(currentMap)
+        }
+    }
+
+    override suspend fun getDeviceProfile(address: String): DeviceAcousticProfile? {
+        val normKey = DeviceAcousticProfile.normalizeAddress(address) ?: return null
+        val prefs = context.dataStore.data.first()
+        val raw = prefs[Keys.DEVICE_PROFILES_JSON] ?: return null
+        return deserializeDeviceProfiles(raw)[normKey]
+    }
+
+    override suspend fun updateDailyDoseLedger(ledger: DailyDoseLedger) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DAILY_DOSE_JSON] = JSONObject().apply {
+                put("epochDay", ledger.epochDay)
+                put("dosePercent", ledger.accumulatedDosePercent.coerceIn(0f, DailyDoseAccumulator.MAX_DOSE_PERCENT).toDouble())
+                put("listeningSeconds", ledger.listeningSeconds.coerceAtLeast(0))
+                put("peakDba", ledger.peakEstimatedDba.coerceIn(42, 95))
+                put("updatedAtMs", ledger.lastUpdatedEpochMs)
+            }.toString()
+        }
+    }
+
+    override suspend fun exportFullBackupSnapshot(): FullBackupPayload {
+        val prefs = context.dataStore.data.first()
+        val customJson = prefs[Keys.CUSTOM_EQ_JSON]
+        val customEq = if (!customJson.isNullOrBlank()) {
+            deserializeCustomEqProfiles(customJson)
+        } else {
+            EqProfile.DEFAULT_CUSTOM_PRESETS
+        }
+        val touchJson = prefs[Keys.TOUCH_SETTINGS_JSON]
+        val touch = if (!touchJson.isNullOrBlank()) {
+            deserializeTouchSettings(touchJson)
+        } else {
+            DeviceTouchSettings()
+        }
+        val rulesJson = prefs[Keys.AUTOMATION_RULES_JSON]
+        val rules = if (!rulesJson.isNullOrBlank()) {
+            deserializeAutomationRules(rulesJson)
+        } else {
+            ProfileAutomationRule.DEFAULTS
+        }
+        val stepsSet = mutableSetOf<String>()
+        val rawSteps = prefs[Keys.ONBOARDING_STEPS_JSON]
+        if (!rawSteps.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(rawSteps)
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { stepsSet.add(it) }
+                }
+            } catch (_: Exception) {}
+        }
+
+        return FullBackupPayload(
+            version = 2,
+            exportedAtEpochMs = System.currentTimeMillis(),
+            appTheme = prefs[Keys.APP_THEME]?.let { try { AppThemeOption.valueOf(it) } catch (_: Exception) { null } } ?: AppThemeOption.OBSIDIAN,
+            appearanceMode = when (prefs[Keys.DARK_THEME]) {
+                "true" -> AppearanceMode.DARK
+                "false" -> AppearanceMode.LIGHT
+                else -> AppearanceMode.SYSTEM
+            },
+            amoledDarkEnabled = prefs[Keys.AMOLED_DARK] ?: false,
+            dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            highContrastEnabled = prefs[Keys.HIGH_CONTRAST] ?: false,
+            fontScale = prefs[Keys.FONT_SCALE]?.let { try { FontScalePreference.valueOf(it) } catch (_: Exception) { null } } ?: FontScalePreference.STANDARD,
+            darkScheduleEnabled = prefs[Keys.DARK_SCHEDULE_ENABLED] ?: false,
+            darkScheduleStartHour = (prefs[Keys.DARK_SCHEDULE_START] ?: 20).coerceIn(0, 23),
+            darkScheduleEndHour = (prefs[Keys.DARK_SCHEDULE_END] ?: 7).coerceIn(0, 23),
+            earbudFinish = prefs[Keys.EARBUD_FINISH]?.let { try { EarbudFinish.valueOf(it) } catch (_: Exception) { null } } ?: EarbudFinish.AUTO,
+            lowBatteryThreshold = prefs[Keys.LOW_BATTERY_THRESHOLD] ?: 20,
+            channelBalance = (prefs[Keys.CHANNEL_BALANCE] ?: 0f).coerceIn(-1f, 1f),
+            ancStrengthPercent = (prefs[Keys.ANC_STRENGTH] ?: 85).coerceIn(25, 100),
+            windNoiseReductionEnabled = prefs[Keys.WIND_REDUCTION] ?: false,
+            smartChargeGuardEnabled = prefs[Keys.SMART_CHARGE_GUARD] ?: true,
+            sleepAutoFadeEnabled = prefs[Keys.SLEEP_AUTO_FADE] ?: true,
+            gamingModeEnabled = prefs[Keys.GAMING_MODE] ?: false,
+            callVoicePresetName = prefs[Keys.CALL_VOICE_PRESET] ?: com.example.domain.CallVoicePreset.CRISP_VOICE.name,
+            activeEqProfileId = prefs[Keys.ACTIVE_EQ_ID] ?: "mood_default",
+            customEqProfiles = customEq,
+            touchSettings = touch,
+            automationRules = rules,
+            onboardingState = OnboardingChecklistState(
+                completedStepIds = stepsSet,
+                isCollapsed = prefs[Keys.ONBOARDING_COLLAPSED] ?: false,
+                isDismissed = prefs[Keys.ONBOARDING_DISMISSED] ?: false,
+                fitReminderIntervalDays = (prefs[Keys.FIT_REMINDER_DAYS] ?: 14).coerceIn(0, 90),
+                lastFitTestEpochMs = prefs[Keys.LAST_FIT_TEST_MS]
+            ),
+            linkStabilityGuardEnabled = prefs[Keys.LINK_STABILITY_GUARD] ?: true,
+            deviceProfiles = prefs[Keys.DEVICE_PROFILES_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { deserializeDeviceProfiles(it).values.toList() }
+                ?: emptyList()
+        )
+    }
+
+    override suspend fun applyFullBackup(payload: FullBackupPayload) {
+        context.dataStore.edit { prefs ->
+            payload.appTheme?.let { prefs[Keys.APP_THEME] = it.name }
+            payload.appearanceMode?.let { mode ->
+                when (mode) {
+                    AppearanceMode.SYSTEM -> prefs.remove(Keys.DARK_THEME)
+                    AppearanceMode.LIGHT -> prefs[Keys.DARK_THEME] = "false"
+                    AppearanceMode.DARK -> prefs[Keys.DARK_THEME] = "true"
+                }
+            }
+            payload.amoledDarkEnabled?.let { prefs[Keys.AMOLED_DARK] = it }
+            payload.dynamicColorEnabled?.let { prefs[Keys.DYNAMIC_COLOR] = it }
+            payload.highContrastEnabled?.let { prefs[Keys.HIGH_CONTRAST] = it }
+            payload.fontScale?.let { prefs[Keys.FONT_SCALE] = it.name }
+            payload.darkScheduleEnabled?.let { prefs[Keys.DARK_SCHEDULE_ENABLED] = it }
+            payload.darkScheduleStartHour?.let { prefs[Keys.DARK_SCHEDULE_START] = it.coerceIn(0, 23) }
+            payload.darkScheduleEndHour?.let { prefs[Keys.DARK_SCHEDULE_END] = it.coerceIn(0, 23) }
+            payload.earbudFinish?.let { prefs[Keys.EARBUD_FINISH] = it.name }
+            payload.lowBatteryThreshold?.let { prefs[Keys.LOW_BATTERY_THRESHOLD] = it.coerceIn(5, 50) }
+            payload.channelBalance?.let { prefs[Keys.CHANNEL_BALANCE] = it.coerceIn(-1f, 1f) }
+            payload.ancStrengthPercent?.let { prefs[Keys.ANC_STRENGTH] = it.coerceIn(25, 100) }
+            payload.windNoiseReductionEnabled?.let { prefs[Keys.WIND_REDUCTION] = it }
+            payload.smartChargeGuardEnabled?.let { prefs[Keys.SMART_CHARGE_GUARD] = it }
+            payload.sleepAutoFadeEnabled?.let { prefs[Keys.SLEEP_AUTO_FADE] = it }
+            payload.gamingModeEnabled?.let { prefs[Keys.GAMING_MODE] = it }
+            payload.callVoicePresetName?.let { prefs[Keys.CALL_VOICE_PRESET] = it }
+            payload.activeEqProfileId?.let { prefs[Keys.ACTIVE_EQ_ID] = it }
+            payload.linkStabilityGuardEnabled?.let { prefs[Keys.LINK_STABILITY_GUARD] = it }
+
+            if (payload.customEqProfiles.isNotEmpty()) {
+                val existingJson = prefs[Keys.CUSTOM_EQ_JSON]
+                val existing = if (!existingJson.isNullOrBlank()) deserializeCustomEqProfiles(existingJson) else EqProfile.DEFAULT_CUSTOM_PRESETS
+                val merged = (existing.filter { old -> payload.customEqProfiles.none { it.id == old.id } } + payload.customEqProfiles)
+                prefs[Keys.CUSTOM_EQ_JSON] = serializeCustomEqProfiles(merged)
+            }
+            payload.touchSettings?.let { prefs[Keys.TOUCH_SETTINGS_JSON] = serializeTouchSettings(it) }
+            if (payload.automationRules.isNotEmpty()) {
+                prefs[Keys.AUTOMATION_RULES_JSON] = serializeAutomationRules(payload.automationRules)
+            }
+            payload.onboardingState?.let { ob ->
+                val arr = JSONArray()
+                ob.completedStepIds.forEach { arr.put(it) }
+                prefs[Keys.ONBOARDING_STEPS_JSON] = arr.toString()
+                prefs[Keys.ONBOARDING_COLLAPSED] = ob.isCollapsed
+                prefs[Keys.ONBOARDING_DISMISSED] = ob.isDismissed
+                prefs[Keys.QUICK_START_DISMISSED] = ob.isDismissed
+                prefs[Keys.FIT_REMINDER_DAYS] = ob.fitReminderIntervalDays.coerceIn(0, 90)
+                ob.lastFitTestEpochMs?.let { prefs[Keys.LAST_FIT_TEST_MS] = it }
+            }
+            if (payload.deviceProfiles.isNotEmpty()) {
+                val existingMap = prefs[Keys.DEVICE_PROFILES_JSON]
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { deserializeDeviceProfiles(it) }
+                    ?.toMutableMap()
+                    ?: mutableMapOf()
+                payload.deviceProfiles.forEach { dp ->
+                    val norm = DeviceAcousticProfile.normalizeAddress(dp.normalizedAddress)
+                    if (norm != null) {
+                        existingMap[norm] = dp.copy(normalizedAddress = norm)
+                    }
+                }
+                prefs[Keys.DEVICE_PROFILES_JSON] = serializeDeviceProfiles(existingMap)
+            }
+        }
+    }
+
     override suspend fun clearLocalData() {
         context.dataStore.edit { it.clear() }
     }
@@ -525,6 +863,139 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
             )
         } catch (_: Exception) {
             DeviceTouchSettings()
+        }
+    }
+
+    private fun serializeAutomationRules(rules: List<ProfileAutomationRule>): String {
+        val array = JSONArray()
+        for (r in rules) {
+            array.put(JSONObject().apply {
+                put("id", r.id)
+                put("name", r.name)
+                put("description", r.description)
+                put("triggerType", r.triggerType.name)
+                put("startHour", r.startHour)
+                put("endHour", r.endHour)
+                put("targetScene", r.targetScene.name)
+                put("targetMode", r.targetMode.name)
+                put("targetEqId", r.targetEqId)
+                put("ancStrengthPercent", r.ancStrengthPercent)
+                put("enabled", r.enabled)
+            })
+        }
+        return array.toString()
+    }
+
+    private fun deserializeAutomationRules(json: String): List<ProfileAutomationRule> {
+        return try {
+            val array = JSONArray(json)
+            val list = mutableListOf<ProfileAutomationRule>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) continue
+                val trigger = try {
+                    AutomationTriggerType.valueOf(obj.optString("triggerType"))
+                } catch (_: Exception) {
+                    AutomationTriggerType.SCHEDULE
+                }
+                val scene = try {
+                    AudioScene.valueOf(obj.optString("targetScene"))
+                } catch (_: Exception) {
+                    AudioScene.FOCUS
+                }
+                val mode = try {
+                    ListeningMode.valueOf(obj.optString("targetMode"))
+                } catch (_: Exception) {
+                    ListeningMode.ANC
+                }
+                list.add(
+                    ProfileAutomationRule(
+                        id = id,
+                        name = name,
+                        description = obj.optString("description", ""),
+                        triggerType = trigger,
+                        startHour = obj.optInt("startHour", 8).coerceIn(0, 23),
+                        endHour = obj.optInt("endHour", 18).coerceIn(0, 23),
+                        targetScene = scene,
+                        targetMode = mode,
+                        targetEqId = obj.optString("targetEqId", "mood_default"),
+                        ancStrengthPercent = obj.optInt("ancStrengthPercent", 85).coerceIn(25, 100),
+                        enabled = obj.optBoolean("enabled", false)
+                    )
+                )
+            }
+            if (list.isEmpty()) ProfileAutomationRule.DEFAULTS else list
+        } catch (_: Exception) {
+            ProfileAutomationRule.DEFAULTS
+        }
+    }
+
+    private fun serializeDeviceProfiles(map: Map<String, DeviceAcousticProfile>): String {
+        val array = JSONArray()
+        map.values.forEach { dp ->
+            array.put(JSONObject().apply {
+                put("address", dp.normalizedAddress)
+                put("deviceName", dp.deviceName)
+                put("listeningMode", dp.listeningMode.name)
+                put("ancStrengthPercent", dp.ancStrengthPercent)
+                put("windNoiseReduction", dp.windNoiseReduction)
+                put("eqProfileId", dp.eqProfileId)
+                put("earbudFinish", dp.earbudFinish.name)
+                put("updatedAtEpochMs", dp.updatedAtEpochMs)
+            })
+        }
+        return array.toString()
+    }
+
+    private fun deserializeDeviceProfiles(json: String): Map<String, DeviceAcousticProfile> {
+        return try {
+            val array = JSONArray(json)
+            val result = mutableMapOf<String, DeviceAcousticProfile>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val addr = DeviceAcousticProfile.normalizeAddress(obj.optString("address")) ?: continue
+                val mode = try {
+                    ListeningMode.valueOf(obj.optString("listeningMode"))
+                } catch (_: Exception) {
+                    ListeningMode.ANC
+                }
+                val finish = try {
+                    EarbudFinish.valueOf(obj.optString("earbudFinish"))
+                } catch (_: Exception) {
+                    EarbudFinish.AUTO
+                }
+                result[addr] = DeviceAcousticProfile(
+                    normalizedAddress = addr,
+                    deviceName = obj.optString("deviceName", "Ronin Eclipse").ifBlank { "Ronin Eclipse" },
+                    listeningMode = mode,
+                    ancStrengthPercent = obj.optInt("ancStrengthPercent", 85).coerceIn(25, 100),
+                    windNoiseReduction = obj.optBoolean("windNoiseReduction", false),
+                    eqProfileId = obj.optString("eqProfileId", "mood_default").ifBlank { "mood_default" },
+                    earbudFinish = finish,
+                    updatedAtEpochMs = obj.optLong("updatedAtEpochMs", System.currentTimeMillis())
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun deserializeDailyDoseLedger(json: String): DailyDoseLedger? {
+        return try {
+            val obj = JSONObject(json)
+            DailyDoseLedger(
+                epochDay = obj.optLong("epochDay", 0L),
+                accumulatedDosePercent = obj.optDouble("dosePercent", 0.0).toFloat()
+                    .coerceIn(0f, DailyDoseAccumulator.MAX_DOSE_PERCENT),
+                listeningSeconds = obj.optInt("listeningSeconds", 0).coerceAtLeast(0),
+                peakEstimatedDba = obj.optInt("peakDba", 42).coerceIn(42, 95),
+                lastUpdatedEpochMs = obj.optLong("updatedAtMs", 0L)
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 }

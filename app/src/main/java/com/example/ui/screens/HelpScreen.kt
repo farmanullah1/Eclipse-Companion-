@@ -103,7 +103,7 @@ fun HelpScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_help),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         scrollState = scrollState,
         modifier = modifier.testTag("help_screen")
     ) {

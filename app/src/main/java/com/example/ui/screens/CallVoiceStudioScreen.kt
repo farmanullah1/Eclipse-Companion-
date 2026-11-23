@@ -140,7 +140,7 @@ fun CallVoiceStudioScreen(
         subtitle = stringResource(R.string.call_voice_subtitle),
         onBack = {
             viewModel.stopCallMicTest()
-            viewModel.navigateTo(AppScreen.HOME)
+            viewModel.navigateBack()
         },
         inlineError = callError,
         onErrorRecovery = { err ->

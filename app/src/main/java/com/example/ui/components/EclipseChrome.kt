@@ -74,7 +74,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.domain.AppError
+import com.example.domain.AudioCodecInfo
 import com.example.domain.ErrorSeverity
+import com.example.domain.LinkStabilityStatus
 import com.example.domain.SignalQualityBand
 import com.example.domain.SignalQualityState
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -522,6 +524,7 @@ fun EclipseScreenScaffold(
     inlineError: AppError? = null,
     onErrorRecovery: (AppError) -> Unit = {},
     onErrorDismiss: () -> Unit = {},
+    subHeaderContent: (@Composable () -> Unit)? = null,
     scrollable: Boolean = true,
     scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit
@@ -542,6 +545,11 @@ fun EclipseScreenScaffold(
             onTrailingClick = onTrailingClick,
             trailingContent = trailingContent
         )
+
+        if (subHeaderContent != null) {
+            subHeaderContent()
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         val bodyModifier = if (scrollable) {
             Modifier
@@ -717,4 +725,81 @@ fun EclipseSignalMeter(
         }
     }
 }
+
+@Composable
+fun EclipseStatusPill(
+    text: String,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    icon: ImageVector? = null,
+    mono: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalEclipseColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(containerColor)
+            .border(ext.cardBorderWidth, borderColor, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+        Text(
+            text = text,
+            style = if (mono) {
+                MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = accentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun EclipseCodecBadge(
+    codecInfo: AudioCodecInfo,
+    stabilityStatus: LinkStabilityStatus? = null,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val ext = LocalEclipseColors.current
+    val accentColor = when (stabilityStatus) {
+        LinkStabilityStatus.UNSTABLE -> MaterialTheme.colorScheme.error
+        LinkStabilityStatus.FAIR -> ext.warningAccent
+        LinkStabilityStatus.RECOVERING -> MaterialTheme.colorScheme.primary
+        LinkStabilityStatus.STABLE -> MaterialTheme.colorScheme.tertiary
+        LinkStabilityStatus.STANDBY, null -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = buildString {
+        append(codecInfo.formatSummary())
+        if (stabilityStatus != null && stabilityStatus != LinkStabilityStatus.STANDBY) {
+            append(" • ")
+            append(stabilityStatus.label)
+        }
+    }
+    EclipseStatusPill(
+        text = label,
+        accentColor = accentColor,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        borderColor = MaterialTheme.colorScheme.outlineVariant,
+        mono = true,
+        modifier = modifier.let { m ->
+            if (onClick != null) m.clickable(role = Role.Button, onClick = onClick) else m
+        }
+    )
+}
+
 

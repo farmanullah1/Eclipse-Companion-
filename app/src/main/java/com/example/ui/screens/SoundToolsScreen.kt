@@ -87,7 +87,7 @@ fun SoundToolsScreen(
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_sound_tools),
-        onBack = { viewModel.navigateTo(AppScreen.HOME) },
+        onBack = { viewModel.navigateBack() },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
         onErrorRecovery = { err -> viewModel.performErrorRecovery(err) },
         onErrorDismiss = { viewModel.clearError(ErrorScope.AUDIO_TOOLS) },

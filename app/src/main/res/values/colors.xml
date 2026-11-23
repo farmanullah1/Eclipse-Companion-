@@ -7,4 +7,16 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Day-mode Home Widget Palette -->
+    <color name="widget_surface">#FFFDFDFC</color>
+    <color name="widget_surface_stroke">#FFD6D8CF</color>
+    <color name="widget_pill_bg">#FFF0F1EC</color>
+    <color name="widget_btn_inactive_bg">#FFEEEFE9</color>
+    <color name="widget_btn_active_bg">#FF5D5FEF</color>
+    <color name="widget_text_primary">#FF121314</color>
+    <color name="widget_text_secondary">#FF575B66</color>
+    <color name="widget_accent">#FF5D5FEF</color>
+    <color name="widget_connected">#FF15803D</color>
+    <color name="widget_on_active">#FFFFFFFF</color>
 </resources>

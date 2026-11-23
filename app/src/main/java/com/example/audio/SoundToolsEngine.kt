@@ -1,9 +1,12 @@
 package com.example.audio
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Build
 import com.example.domain.ChannelCheckMode
 import com.example.domain.FrequencySweepCalculator
 import com.example.domain.SleepFadeCalculator
@@ -39,7 +42,13 @@ enum class RelaxationSound(val displayName: String) {
     WHITE_NOISE("Soft White Noise")
 }
 
-class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
+class SoundToolsEngine(
+    private val context: Context,
+    private val coroutineScope: CoroutineScope
+) {
+
+    private val audioManager: AudioManager? =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val _currentMode = MutableStateFlow(ToolMode.IDLE)
     val currentMode: StateFlow<ToolMode> = _currentMode.asStateFlow()
@@ -72,6 +81,83 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     private var playbackJob: Job? = null
     private var audioTrack: AudioTrack? = null
     private var lastAutoFadeEnabled: Boolean = true
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (isPlaying.get()) {
+                    _errorMessage.value = "Audio paused because another app or call claimed audio focus."
+                    stop()
+                }
+            }
+        }
+    }
+
+    private fun acquireTransientAudioFocus(allowDuckFallback: Boolean = false): Boolean {
+        val am = audioManager ?: return true
+        val mode = try { am.mode } catch (_: Exception) { AudioManager.MODE_NORMAL }
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
+            _errorMessage.value = "Diagnostic audio paused while a phone or voice call is active."
+            return false
+        }
+
+        val gainType = if (allowDuckFallback) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        }
+
+        return try {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = AudioFocusRequest.Builder(gainType)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                activeFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, gainType)
+            }
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                hasAudioFocus = true
+                true
+            } else if (!allowDuckFallback) {
+                acquireTransientAudioFocus(allowDuckFallback = true)
+            } else {
+                _errorMessage.value = "Audio focus unavailable — pause active call or media and retry."
+                false
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun releaseAudioFocus() {
+        val am = audioManager ?: return
+        if (!hasAudioFocus && activeFocusRequest == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (_: Exception) {
+        } finally {
+            activeFocusRequest = null
+            hasAudioFocus = false
+        }
+    }
 
     fun clearError() {
         _errorMessage.value = null
@@ -90,6 +176,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun startCleanDust(durationSeconds: Int = ToolMode.CLEAN_DUST.durationSeconds) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.CLEAN_DUST
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
@@ -139,6 +226,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun startDrainMoisture(durationSeconds: Int = ToolMode.DRAIN_MOISTURE.durationSeconds) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.DRAIN_MOISTURE
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
@@ -193,6 +281,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     ) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         lastAutoFadeEnabled = autoFadeOut
         _currentMode.value = ToolMode.RELAXATION
         _activeRelaxationSound.value = sound
@@ -289,6 +378,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun playHearingTestTone(freqHz: Double, amplitude: Float = 0.15f, durationMs: Long = 600) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         isPlaying.set(true)
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createTrackOrReportError("Unable to play test tone on audio device.") ?: run {
@@ -339,6 +429,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun playChannelCheckTone(mode: ChannelCheckMode, balanceTrim: Float = 0f, durationMs: Long = 1400L) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.CHANNEL_CHECK
         isPlaying.set(true)
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
@@ -409,6 +500,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     ) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.FREQUENCY_SWEEP
         _sweepChannel.value = channel
         _totalDurationSeconds.value = durationSeconds
@@ -494,6 +586,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
             audioTrack?.release()
         } catch (_: Exception) {}
         audioTrack = null
+        releaseAudioFocus()
         _currentMode.value = ToolMode.IDLE
         _progressSeconds.value = 0
         _isFadingOut.value = false
@@ -504,6 +597,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun startLocatorChirp(side: String = "BOTH", durationSeconds: Int = 15) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.FIND_MY_EARBUDS
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
@@ -563,6 +657,7 @@ class SoundToolsEngine(private val coroutineScope: CoroutineScope) {
     fun startFitTestSweep(onProgress: (Float) -> Unit, onFinished: (leftGood: Boolean, rightGood: Boolean) -> Unit) {
         stop()
         _errorMessage.value = null
+        if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.FIT_TEST
         val durationSeconds = 5
         _totalDurationSeconds.value = durationSeconds
