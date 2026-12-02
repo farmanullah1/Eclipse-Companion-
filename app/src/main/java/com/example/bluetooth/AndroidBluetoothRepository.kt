@@ -45,7 +45,8 @@ import java.util.UUID
 
 class AndroidBluetoothRepository(
     private val context: Context,
-    private val coroutineScope: CoroutineScope
+    private val coroutineScope: CoroutineScope,
+    private val onErrorEvent: ((title: String, message: String, throwable: Throwable?) -> Unit)? = null
 ) : BluetoothRepository {
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -89,6 +90,8 @@ class AndroidBluetoothRepository(
     private var connectTimeoutJob: Job? = null
     private var rssiPollingJob: Job? = null
     private var scanCallback: ScanCallback? = null
+    private var systemReceiver: BroadcastReceiver? = null
+    private var isReceiverRegistered = false
     private val queue = GattOperationQueue()
 
     // Resolved GATT communication handles
@@ -170,11 +173,21 @@ class AndroidBluetoothRepository(
                         checkSystemAudioConnection()
                         queryActiveA2dpCodec()
                     }
+                    AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+                        logDiagnostic("System audio route becoming noisy (earbud audio output disconnected)")
+                        checkSystemAudioConnection()
+                    }
                 }
             }
         }
+        systemReceiver = receiver
         try {
-            context.registerReceiver(receiver, filter)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+            isReceiverRegistered = true
         } catch (e: Exception) {
             logDiagnostic("Receiver registration notice: ${e.message}")
         }
@@ -235,6 +248,7 @@ class AndroidBluetoothRepository(
             override fun onScanFailed(errorCode: Int) {
                 logDiagnostic("BLE scan failed with error: $errorCode")
                 _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Scan failed ($errorCode)") }
+                onErrorEvent?.invoke("BLE Scan Failed", "ScanCallback failed with Android error code $errorCode", null)
             }
         }
 
@@ -247,9 +261,11 @@ class AndroidBluetoothRepository(
         } catch (se: SecurityException) {
             logDiagnostic("SecurityException in startScan: ${se.message}")
             _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Bluetooth scan permission denied") }
+            onErrorEvent?.invoke("BLE Scan Permission Denied", se.message ?: "Bluetooth scan permission denied", se)
         } catch (e: Exception) {
             logDiagnostic("Exception in startScan: ${e.message}")
             _connectionState.update { it.copy(phase = ConnectionPhase.ERROR, message = "Scan error: ${e.localizedMessage ?: "Unknown failure"}") }
+            onErrorEvent?.invoke("BLE Scan Exception", e.localizedMessage ?: "Unknown BLE scan failure", e)
         }
     }
 
@@ -527,6 +543,7 @@ class AndroidBluetoothRepository(
                     _connectionState.update {
                         it.copy(phase = ConnectionPhase.ERROR, message = "Connection timed out. Open the case lid and retry.")
                     }
+                    onErrorEvent?.invoke("GATT Connection Timeout", "GATT connection timed out after 12 seconds.", null)
                 }
             }
         } catch (se: SecurityException) {
@@ -535,12 +552,14 @@ class AndroidBluetoothRepository(
             _connectionState.update {
                 it.copy(phase = ConnectionPhase.ERROR, message = "Bluetooth Connect permission required")
             }
+            onErrorEvent?.invoke("Bluetooth Connect Permission Denied", se.message ?: "Permission required", se)
         } catch (e: Exception) {
             logDiagnostic("Exception in connectGatt: ${e.message}")
             disconnectSync("Connection error: ${e.localizedMessage ?: "Unknown"}")
             _connectionState.update {
                 it.copy(phase = ConnectionPhase.ERROR, message = "Connection error: ${e.localizedMessage ?: "Could not connect"}")
             }
+            onErrorEvent?.invoke("GATT Connect Exception", e.localizedMessage ?: "Could not connect", e)
         }
     }
 
@@ -1212,5 +1231,34 @@ class AndroidBluetoothRepository(
 
     override fun clearDiagnosticsLogs() {
         _diagnosticsLogs.value = listOf("[${timeFormat.format(Date())}] Diagnostics log cleared by user")
+    }
+
+    override fun release() {
+        scanJob?.cancel()
+        scanJob = null
+        if (scanCallback != null && bluetoothAdapter?.isEnabled == true) {
+            try {
+                @SuppressLint("MissingPermission")
+                val scanner = bluetoothAdapter.bluetoothLeScanner
+                scanner?.stopScan(scanCallback)
+            } catch (_: Exception) {}
+            scanCallback = null
+        }
+        if (isReceiverRegistered) {
+            systemReceiver?.let { rcv ->
+                try {
+                    context.unregisterReceiver(rcv)
+                } catch (_: Exception) {}
+            }
+            isReceiverRegistered = false
+        }
+        systemReceiver = null
+        disconnectSync("Repository released")
+        a2dpProxy?.let { proxy ->
+            try {
+                bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
+            } catch (_: Exception) {}
+        }
+        a2dpProxy = null
     }
 }

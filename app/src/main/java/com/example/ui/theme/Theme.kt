@@ -324,6 +324,8 @@ private fun animateColorScheme(target: ColorScheme): ColorScheme {
     val onSecondaryContainer by animateColorAsState(target.onSecondaryContainer, animSpec, label = "cs_onSecondaryContainer")
     val tertiary by animateColorAsState(target.tertiary, animSpec, label = "cs_tertiary")
     val onTertiary by animateColorAsState(target.onTertiary, animSpec, label = "cs_onTertiary")
+    val tertiaryContainer by animateColorAsState(target.tertiaryContainer, animSpec, label = "cs_tertiaryContainer")
+    val onTertiaryContainer by animateColorAsState(target.onTertiaryContainer, animSpec, label = "cs_onTertiaryContainer")
     val background by animateColorAsState(target.background, animSpec, label = "cs_background")
     val onBackground by animateColorAsState(target.onBackground, animSpec, label = "cs_onBackground")
     val surface by animateColorAsState(target.surface, animSpec, label = "cs_surface")
@@ -353,6 +355,8 @@ private fun animateColorScheme(target: ColorScheme): ColorScheme {
         onSecondaryContainer = onSecondaryContainer,
         tertiary = tertiary,
         onTertiary = onTertiary,
+        tertiaryContainer = tertiaryContainer,
+        onTertiaryContainer = onTertiaryContainer,
         background = background,
         onBackground = onBackground,
         surface = surface,

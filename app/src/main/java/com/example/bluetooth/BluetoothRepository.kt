@@ -38,4 +38,5 @@ interface BluetoothRepository {
     suspend fun sendRawCommand(payload: ByteArray): DeviceCommandResult
     fun isBluetoothEnabled(): Boolean
     fun clearDiagnosticsLogs()
+    fun release() {}
 }

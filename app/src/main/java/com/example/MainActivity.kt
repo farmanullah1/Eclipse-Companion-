@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -64,21 +66,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -92,6 +100,7 @@ import com.example.ui.screens.DevicesScanScreen
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.EarTipFitTestScreen
 import com.example.ui.screens.EqualizerScreen
+import com.example.ui.screens.ErrorLogScreen
 import com.example.ui.screens.FindMyEarbudsScreen
 import com.example.ui.screens.HearingAssistScreen
 import com.example.ui.screens.HearingHealthScreen
@@ -277,6 +286,20 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val notification by viewModel.notification.collectAsState()
+                val unacknowledgedCrashes by viewModel.unacknowledgedCrashCount.collectAsState()
+                var crashToastShownThisSession by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(unacknowledgedCrashes) {
+                    if (unacknowledgedCrashes > 0 && !crashToastShownThisSession) {
+                        crashToastShownThisSession = true
+                        viewModel.showNotification(
+                            message = "Saved $unacknowledgedCrashes crash report(s) offline",
+                            isError = true,
+                            recordErrorLog = false,
+                            actionLabel = "View Logs",
+                            actionScreen = AppScreen.ERROR_LOG
+                        )
+                    }
+                }
                 LaunchedEffect(notification) {
                     if (notification != null) {
                         delay(3200)
@@ -353,6 +376,7 @@ class MainActivity : ComponentActivity() {
                                             composable(AppScreen.RELAXATION.name) { RelaxationScreen(viewModel = viewModel) }
                                             composable(AppScreen.SOUND_TOOLS.name) { SoundToolsScreen(viewModel = viewModel) }
                                             composable(AppScreen.DIAGNOSTICS.name) { DiagnosticsScreen(viewModel = viewModel) }
+                                            composable(AppScreen.ERROR_LOG.name) { ErrorLogScreen(viewModel = viewModel) }
                                             composable(AppScreen.HELP.name) { HelpScreen(viewModel = viewModel) }
                                             composable(AppScreen.SETTINGS.name) { SettingsScreen(viewModel = viewModel) }
                                             composable(AppScreen.PRODUCTS.name) { ProductsScreen(viewModel = viewModel) }
@@ -370,7 +394,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
 
-                        // Top-aligned floating toast notification with clean status bar clearance
+                        // Top-aligned floating toast notification below top bar so header controls stay clickable
                         AnimatedVisibility(
                             visible = notification != null,
                             enter = slideInVertically { -it } + fadeIn(tween(180)),
@@ -378,12 +402,15 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .statusBarsPadding()
-                                .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                                .padding(top = 68.dp, start = 16.dp, end = 16.dp)
                                 .widthIn(max = 560.dp)
                                 .testTag("top_notification_banner")
                         ) {
                             val notif = notification
                             if (notif != null) {
+                                var dragOffsetX by remember(notif.id) { mutableFloatStateOf(0f) }
+                                var dragOffsetY by remember(notif.id) { mutableFloatStateOf(0f) }
+
                                 val containerBg = if (notif.isError) {
                                     MaterialTheme.colorScheme.errorContainer
                                 } else {
@@ -408,6 +435,30 @@ class MainActivity : ComponentActivity() {
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .offset { IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt()) }
+                                        .pointerInput(notif.id) {
+                                            detectDragGestures(
+                                                onDragEnd = {
+                                                    if (abs(dragOffsetX) > 90f || dragOffsetY < -45f) {
+                                                        viewModel.dismissNotification()
+                                                    } else {
+                                                        dragOffsetX = 0f
+                                                        dragOffsetY = 0f
+                                                    }
+                                                },
+                                                onDragCancel = {
+                                                    dragOffsetX = 0f
+                                                    dragOffsetY = 0f
+                                                }
+                                            ) { change, dragAmount ->
+                                                change.consume()
+                                                dragOffsetX += dragAmount.x
+                                                dragOffsetY = (dragOffsetY + dragAmount.y).coerceAtMost(12f)
+                                                if (abs(dragOffsetX) > 130f || dragOffsetY < -65f) {
+                                                    viewModel.dismissNotification()
+                                                }
+                                            }
+                                        }
                                         .clip(RoundedCornerShape(14.dp))
                                         .border(1.dp, borderCol, RoundedCornerShape(14.dp)),
                                     color = containerBg,
@@ -436,6 +487,24 @@ class MainActivity : ComponentActivity() {
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (notif.actionLabel != null && notif.actionScreen != null) {
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.dismissNotification()
+                                                    viewModel.navigateTo(notif.actionScreen)
+                                                },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("top_notification_action")
+                                            ) {
+                                                Text(
+                                                    text = notif.actionLabel,
+                                                    color = if (notif.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                         TextButton(
                                             onClick = { viewModel.dismissNotification() },
                                             modifier = Modifier

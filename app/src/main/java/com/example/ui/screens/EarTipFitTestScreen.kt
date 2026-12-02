@@ -71,14 +71,14 @@ fun EarTipFitTestScreen(
     EclipseScreenScaffold(
         title = stringResource(R.string.title_fit_test),
         onBack = {
-            viewModel.stopSoundTool()
+            viewModel.stopSoundTool(silent = true)
             viewModel.navigateBack()
         },
         subHeaderContent = {
             EclipseStudioQuickSwitchBar(
                 currentScreen = AppScreen.FIT_TEST,
                 onSelectStudioTab = {
-                    viewModel.stopSoundTool()
+                    viewModel.stopSoundTool(silent = true)
                     viewModel.navigateStudioTab(it)
                 }
             )

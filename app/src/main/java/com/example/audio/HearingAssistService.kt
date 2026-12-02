@@ -12,6 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 class HearingAssistService : Service() {
 
@@ -20,6 +23,7 @@ class HearingAssistService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP) {
+            _stopRequests.tryEmit(Unit)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -44,7 +48,7 @@ class HearingAssistService : Service() {
             this,
             1,
             stopIntent,
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -89,6 +93,9 @@ class HearingAssistService : Service() {
         const val CHANNEL_ID = "hearing_assist_channel"
         const val NOTIFICATION_ID = 2001
         const val ACTION_STOP = "com.example.eclipsecompanion.ACTION_STOP_ASSIST"
+
+        private val _stopRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+        val stopRequests: SharedFlow<Unit> = _stopRequests.asSharedFlow()
 
         fun startService(context: Context) {
             val intent = Intent(context, HearingAssistService::class.java)

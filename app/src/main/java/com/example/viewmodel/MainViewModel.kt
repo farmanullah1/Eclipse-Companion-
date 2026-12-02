@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioRouteMonitor
 import com.example.audio.CallMicTestEngine
 import com.example.audio.HearingAssistEngine
+import com.example.audio.HearingAssistPhase
 import com.example.audio.HearingAssistService
 import com.example.audio.HearingAssistSettings
 import com.example.audio.RelaxationSound
@@ -15,9 +16,15 @@ import com.example.audio.ToolMode
 import com.example.bluetooth.AndroidBluetoothRepository
 import com.example.bluetooth.BluetoothRepository
 import com.example.bluetooth.DeviceCommandResult
+import com.example.EclipseApplication
+import com.example.data.ErrorLogRepository
+import com.example.data.LocalFileErrorLogRepository
 import com.example.data.LocalSettingsRepository
 import com.example.data.SettingsRepository
 import com.example.domain.AppError
+import com.example.domain.ErrorLogEntry
+import com.example.domain.ErrorLogSeverity
+import com.example.domain.ErrorLogStatus
 import com.example.domain.AudioCodecInfo
 import com.example.domain.AudioScene
 import com.example.domain.BatteryHealthCalculator
@@ -39,6 +46,7 @@ import com.example.domain.FontScalePreference
 import com.example.domain.FullBackupPayload
 import com.example.domain.LinkStabilityState
 import com.example.domain.ListeningMode
+import com.example.domain.OfflineJsonParser
 import com.example.domain.OnboardingChecklistState
 import com.example.domain.OnboardingStep
 import com.example.domain.ProfileAutomationRule
@@ -78,6 +86,7 @@ enum class AppScreen {
     RELAXATION,
     SOUND_TOOLS,
     DIAGNOSTICS,
+    ERROR_LOG,
     HELP,
     SETTINGS,
     PRODUCTS,
@@ -101,16 +110,48 @@ sealed interface NavCommand {
 data class UserNotification(
     val id: Long = System.currentTimeMillis(),
     val message: String,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val actionLabel: String? = null,
+    val actionScreen: AppScreen? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    val bluetoothRepository: BluetoothRepository = AndroidBluetoothRepository(application, viewModelScope)
+    private val errorLogRepository: ErrorLogRepository =
+        (application as? EclipseApplication)?.errorLogRepository
+            ?: LocalFileErrorLogRepository(application)
+
+    private val errorLogCoordinator = ErrorLogCoordinator(
+        scope = viewModelScope,
+        repository = errorLogRepository
+    )
+
+    val errorLogs: StateFlow<List<ErrorLogEntry>> = errorLogCoordinator.logs
+    val unacknowledgedCrashCount: StateFlow<Int> = errorLogCoordinator.unacknowledgedCrashCount
+    val openErrorLogCount: StateFlow<Int> = errorLogCoordinator.openErrorCount
+
+    val bluetoothRepository: BluetoothRepository = AndroidBluetoothRepository(
+        context = application,
+        coroutineScope = viewModelScope,
+        onErrorEvent = { title, message, throwable ->
+            errorLogCoordinator.captureNonFatal(
+                title = title,
+                message = message,
+                severity = ErrorLogSeverity.ERROR,
+                throwable = throwable,
+                scopeName = "BLUETOOTH_GATT",
+                contextAttributes = currentRuntimeContextMap(),
+                isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+            )
+        }
+    )
     val settingsRepository: SettingsRepository = LocalSettingsRepository(application)
     val audioRouteMonitor = AudioRouteMonitor(application)
     val systemVolumeObserver = SystemVolumeObserver(application)
-    val hearingAssistEngine = HearingAssistEngine(application)
+    val hearingAssistEngine = HearingAssistEngine(
+        context = application,
+        onAutoStopped = { HearingAssistService.stopService(application) }
+    )
     val soundToolsEngine = SoundToolsEngine(application, viewModelScope)
     val callMicTestEngine = CallMicTestEngine(application)
 
@@ -323,6 +364,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val fitTestProgress: StateFlow<Float> = _fitTestProgress.asStateFlow()
 
     init {
+        (getApplication<Application>() as? EclipseApplication)?.runtimeContextSnapshotProvider = {
+            currentRuntimeContextMap() to runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+        }
+
         viewModelScope.launch { settingsRepository.appTheme.collect { _activeTheme.value = it } }
         viewModelScope.launch { settingsRepository.appearanceMode.collect { _appearanceMode.value = it } }
         viewModelScope.launch { settingsRepository.amoledDarkEnabled.collect { _amoledDarkEnabled.value = it } }
@@ -344,7 +389,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            settingsRepository.deviceProfiles.collect { deviceProfileCoordinator.updateStoredProfiles(it) }
+            settingsRepository.deviceProfiles.collect { profiles ->
+                deviceProfileCoordinator.updateStoredProfiles(profiles)
+                profiles.values.forEach { profile ->
+                    errorLogCoordinator.registerSensitiveAlias(profile.deviceName)
+                }
+            }
+        }
+        viewModelScope.launch {
+            settingsRepository.lastConnectedDeviceName.collect { savedName ->
+                errorLogCoordinator.registerSensitiveAlias(savedName)
+            }
         }
         viewModelScope.launch { settingsRepository.channelBalance.collect { _channelBalance.value = it } }
         viewModelScope.launch { settingsRepository.careTaskTimestamps.collect { _careTaskTimestamps.value = it } }
@@ -370,6 +425,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Connection lifecycle, per-earbud profile memory hydration & link dropout recovery
         viewModelScope.launch {
             bluetoothRepository.connectionState.collect { conn ->
+                errorLogCoordinator.registerSensitiveAlias(conn.deviceName)
                 when (conn.phase) {
                     ConnectionPhase.ERROR -> {
                         wasConnectedReady = false
@@ -392,6 +448,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         smartGuardAlertedThisSession = false
                         wasConnectedReady = true
                         manualDisconnectRequested = false
+                        conn.deviceId?.let { id ->
+                            settingsRepository.setLastConnectedDevice(id, conn.deviceName ?: "Ronin Eclipse")
+                        }
                         settingsRepository.markOnboardingStepCompleted(OnboardingStep.PAIR_OR_DEMO)
                         bluetoothRepository.refreshAudioCodec()
 
@@ -414,6 +473,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         )
                         if (hydrated != null) {
+                            if (!audioTelemetryCoordinator.isInVoiceCall()) {
+                                automationLinkCoordinator.manualRuleOverrideUntilMs =
+                                    System.currentTimeMillis() + 60_000L
+                            }
                             showNotification("Loaded saved profile for ${hydrated.deviceName} (${hydrated.listeningMode.displayName})")
                         }
                         evaluateAndApplyAutomationRule()
@@ -505,6 +568,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Sync foreground service notification "Stop Assist" action back into engine state
+        viewModelScope.launch {
+            HearingAssistService.stopRequests.collect {
+                if (hearingAssistEngine.phase.value != HearingAssistPhase.STOPPED) {
+                    hearingAssistEngine.stop()
+                    showNotification("Hearing Assist stopped from notification")
+                }
+            }
+        }
+
+        // Prevent speaker feedback howl if Bluetooth/wired headset disconnects during live mic playback
+        viewModelScope.launch {
+            var wasHeadsetConnected = false
+            audioRouteMonitor.routeState.collect { route ->
+                val isHeadsetNow = route.isBluetoothHeadsetConnected || route.isWiredHeadsetConnected
+                if (wasHeadsetConnected && !isHeadsetNow) {
+                    if (hearingAssistEngine.phase.value == HearingAssistPhase.RUNNING ||
+                        hearingAssistEngine.phase.value == HearingAssistPhase.PREPARING_AUDIO
+                    ) {
+                        stopHearingAssist()
+                        errorLogCoordinator.captureNonFatal(
+                            title = "Audio Route Disconnected",
+                            message = "Headset disconnected during Hearing Assist — paused playback to protect against speaker feedback.",
+                            severity = ErrorLogSeverity.WARNING,
+                            scopeName = "AUDIO_ROUTE",
+                            contextAttributes = currentRuntimeContextMap(),
+                            isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+                        )
+                        showNotification(
+                            message = "Headset disconnected — paused Hearing Assist to prevent speaker feedback",
+                            isError = true,
+                            recordErrorLog = false
+                        )
+                    } else if (callMicTestEngine.phase.value == HearingAssistPhase.RUNNING &&
+                        callMicTestEngine.monitorEnabled.value
+                    ) {
+                        callMicTestEngine.setMonitorEnabled(false)
+                        showNotification(
+                            message = "Headset disconnected — muted live mic monitor to prevent speaker feedback",
+                            isError = true
+                        )
+                    }
+                }
+                wasHeadsetConnected = isHeadsetNow
+            }
+        }
+
         // Widget & Quick Settings Tile commands
         viewModelScope.launch {
             CompanionSyncBridge.commands.collect { cmd ->
@@ -576,40 +686,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Navigation API (backed by MainActivity NavController + Predictive Back)
     fun navigateTo(screen: AppScreen) {
-        cleanupTransientAudioOnLeave(screen)
+        cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
         _navCommands.tryEmit(NavCommand.Navigate(screen))
     }
 
     fun navigateTopLevelTab(screen: AppScreen) {
-        cleanupTransientAudioOnLeave(screen)
+        cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
         _navCommands.tryEmit(NavCommand.SwitchTopLevelTab(screen))
     }
 
     fun navigateStudioTab(screen: AppScreen) {
-        cleanupTransientAudioOnLeave(screen)
+        cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
         _navCommands.tryEmit(NavCommand.SwitchStudioTab(screen))
     }
 
     fun navigateBack() {
-        soundToolsEngine.stop()
-        callMicTestEngine.stop()
+        cleanupTransientAudioOnLeave(targetScreen = AppScreen.HOME, forceStopTransient = true)
         _navCommands.tryEmit(NavCommand.PopBack)
     }
 
     fun onScreenEntered(screen: AppScreen) {
-        cleanupTransientAudioOnLeave(screen)
+        cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
+        if (_currentScreen.value != screen) {
+            errorLogCoordinator.recordBreadcrumb("Navigated to ${screen.name}")
+        }
         _currentScreen.value = screen
     }
 
-    private fun cleanupTransientAudioOnLeave(targetScreen: AppScreen) {
-        if (targetScreen != AppScreen.CALL_VOICE_STUDIO) {
+    private fun cleanupTransientAudioOnLeave(targetScreen: AppScreen, forceStopTransient: Boolean = false) {
+        if ((forceStopTransient && _currentScreen.value == AppScreen.CALL_VOICE_STUDIO) ||
+            targetScreen != AppScreen.CALL_VOICE_STUDIO
+        ) {
             callMicTestEngine.stop()
         }
-        if (_currentScreen.value == AppScreen.CHANNEL_LATENCY && targetScreen != AppScreen.CHANNEL_LATENCY) {
-            val mode = soundToolsEngine.currentMode.value
-            if (mode == ToolMode.FREQUENCY_SWEEP || mode == ToolMode.CHANNEL_CHECK) {
-                soundToolsEngine.stop()
-            }
+        val mode = soundToolsEngine.currentMode.value
+        val shouldStopSound = when (mode) {
+            ToolMode.IDLE, ToolMode.RELAXATION -> false
+            ToolMode.CLEAN_DUST, ToolMode.DRAIN_MOISTURE -> forceStopTransient || targetScreen != AppScreen.SOUND_TOOLS
+            ToolMode.FREQUENCY_SWEEP, ToolMode.CHANNEL_CHECK -> forceStopTransient || targetScreen != AppScreen.CHANNEL_LATENCY
+            ToolMode.FIT_TEST -> forceStopTransient || targetScreen != AppScreen.FIT_TEST
+            ToolMode.FIND_MY_EARBUDS -> forceStopTransient || targetScreen != AppScreen.FIND_MY_EARBUDS
+            ToolMode.HEARING_CALIBRATION -> forceStopTransient || targetScreen != AppScreen.EQUALIZER
+        }
+        if (shouldStopSound) {
+            soundToolsEngine.stop()
         }
     }
 
@@ -651,12 +771,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopForegroundAudioMonitors() {
-        soundToolsEngine.stop()
+        if (soundToolsEngine.currentMode.value != ToolMode.RELAXATION) {
+            soundToolsEngine.stop()
+        }
         callMicTestEngine.stop()
     }
 
-    fun showNotification(message: String, isError: Boolean = false) {
-        _notification.value = UserNotification(message = message, isError = isError)
+    fun showNotification(
+        message: String,
+        isError: Boolean = false,
+        recordErrorLog: Boolean = true,
+        actionLabel: String? = null,
+        actionScreen: AppScreen? = null
+    ) {
+        _notification.value = UserNotification(
+            message = message,
+            isError = isError,
+            actionLabel = actionLabel,
+            actionScreen = actionScreen
+        )
+        if (isError && recordErrorLog) {
+            val inferredSeverity = if (
+                message.contains("fail", ignoreCase = true) ||
+                message.contains("reject", ignoreCase = true) ||
+                message.contains("error", ignoreCase = true)
+            ) {
+                ErrorLogSeverity.ERROR
+            } else {
+                ErrorLogSeverity.WARNING
+            }
+            errorLogCoordinator.captureNonFatal(
+                title = if (inferredSeverity == ErrorLogSeverity.ERROR) "Operation Failed" else "Action Warning",
+                message = message,
+                severity = inferredSeverity,
+                scopeName = _currentScreen.value.name,
+                contextAttributes = currentRuntimeContextMap(),
+                isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+            )
+        }
     }
 
     fun dismissNotification() {
@@ -665,6 +817,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reportError(error: AppError) {
         _activeError.value = error
+        errorLogCoordinator.captureAppError(
+            error = error,
+            contextAttributes = currentRuntimeContextMap(),
+            isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+        )
+    }
+
+    fun markErrorLogStatus(entryId: String, status: ErrorLogStatus) {
+        errorLogCoordinator.markStatus(entryId, status)
+        showNotification(if (status == ErrorLogStatus.RESOLVED) "Marked log entry resolved" else "Reopened log entry")
+    }
+
+    fun clearResolvedErrorLogs() {
+        errorLogCoordinator.clearResolved()
+        showNotification("Cleared resolved error logs")
+    }
+
+    fun clearAllErrorLogs() {
+        errorLogCoordinator.clearAll()
+        showNotification("Cleared all local error logs")
+    }
+
+    fun acknowledgeCrashLogs() {
+        errorLogCoordinator.acknowledgeCrashes()
+    }
+
+    fun exportErrorLogsJson(entries: List<ErrorLogEntry> = errorLogs.value): String =
+        errorLogCoordinator.exportAsJson(entries)
+
+    fun exportErrorLogsText(entries: List<ErrorLogEntry> = errorLogs.value): String =
+        errorLogCoordinator.exportAsText(entries)
+
+    private fun currentRuntimeContextMap(): Map<String, String> {
+        val conn = bluetoothRepository.connectionState.value
+        val route = audioRouteMonitor.routeState.value
+        return linkedMapOf(
+            "screen" to _currentScreen.value.name,
+            "connectionPhase" to conn.phase.name,
+            "audioRoute" to route.currentRouteName,
+            "soundToolMode" to soundToolsEngine.currentMode.value.name,
+            "hearingAssist" to hearingAssistEngine.phase.value.name,
+            "isVirtualDemo" to isVirtualDemoActive.value.toString()
+        )
     }
 
     fun clearError(scope: ErrorScope? = null) {
@@ -728,6 +923,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connectDevice(deviceId: String) {
         val cleaned = deviceId.trim()
+        errorLogCoordinator.recordBreadcrumb("Initiated Bluetooth device connection")
         if (cleaned.isEmpty()) {
             reportError(
                 AppError(
@@ -761,7 +957,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bluetoothRepository.connect(cleaned)
             val state = bluetoothRepository.connectionState.value
             if (state.phase != ConnectionPhase.ERROR && state.phase != ConnectionPhase.DISCONNECTED) {
-                settingsRepository.setLastConnectedDevice(cleaned, state.deviceName ?: "Ronin Eclipse")
+                if (state.phase == ConnectionPhase.READY) {
+                    settingsRepository.setLastConnectedDevice(cleaned, state.deviceName ?: "Ronin Eclipse")
+                }
                 navigateTopLevelTab(AppScreen.HOME)
             } else {
                 reportError(
@@ -780,6 +978,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connectVirtualDemoDevice() {
         clearError(ErrorScope.SCAN)
+        errorLogCoordinator.recordBreadcrumb("Launched Virtual Emulator Mode")
         lastAttemptedDeviceId = AndroidBluetoothRepository.VIRTUAL_DEVICE_ID
         viewModelScope.launch {
             bluetoothRepository.connect(AndroidBluetoothRepository.VIRTUAL_DEVICE_ID)
@@ -813,6 +1012,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectListeningMode(mode: ListeningMode) {
         if (_isModePending.value) return
+        errorLogCoordinator.recordBreadcrumb("Selected listening mode: ${mode.displayName}")
         automationLinkCoordinator.manualRuleOverrideUntilMs = System.currentTimeMillis() + 30 * 60 * 1000L
         lastRetryCommand = { selectListeningMode(mode) }
         viewModelScope.launch {
@@ -836,7 +1036,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             scope = ErrorScope.HOME
                         )
                     )
-                    showNotification(res.reason, isError = true)
+                    showNotification(res.reason, isError = true, recordErrorLog = false)
                 }
                 is DeviceCommandResult.Unsupported -> showNotification(res.reason, isError = true)
                 is DeviceCommandResult.SentButUnconfirmed -> showNotification(res.description)
@@ -912,8 +1112,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showNotification(if (enabled) "Spatial Virtualizer active ($level%)" else "Virtualizer disabled")
     }
 
+    private fun stopConflictingAudioTools(
+        requestedTool: String,
+        stopSoundTools: Boolean,
+        stopHearingAssist: Boolean,
+        stopCallMic: Boolean
+    ): String? {
+        val stopped = mutableListOf<String>()
+        if (stopHearingAssist && hearingAssistEngine.phase.value != HearingAssistPhase.STOPPED) {
+            hearingAssistEngine.stop()
+            HearingAssistService.stopService(getApplication())
+            stopped.add("Hearing Assist")
+        }
+        if (stopCallMic && callMicTestEngine.phase.value != HearingAssistPhase.STOPPED) {
+            callMicTestEngine.stop()
+            stopped.add("Call Mic Test")
+        }
+        val activeSoundMode = soundToolsEngine.currentMode.value
+        if (activeSoundMode != ToolMode.IDLE) {
+            if (stopSoundTools) {
+                soundToolsEngine.stop()
+                stopped.add(if (activeSoundMode == ToolMode.RELAXATION) "Sleep Soundscape" else "Active Sound Tool")
+            } else if (activeSoundMode == ToolMode.RELAXATION) {
+                stopped.add("Sleep Soundscape")
+            }
+        }
+        return if (stopped.isEmpty()) null else "Paused ${stopped.joinToString(" & ")} for $requestedTool"
+    }
+
     fun playHearingTone(freqHz: Double, amp: Float) {
-        soundToolsEngine.playHearingTestTone(freqHz = freqHz, amplitude = amp, durationMs = 500)
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Calibration Tone",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
+        soundToolsEngine.playHearingTestTone(freqHz = freqHz, amplitude = amp, durationMs = 0L, loop = true)
+        if (conflict != null && soundToolsEngine.errorMessage.value == null) {
+            showNotification(conflict)
+        }
+    }
+
+    fun updateHearingToneAmplitude(amp: Float) {
+        soundToolsEngine.updateHearingToneAmplitude(amp)
     }
 
     fun stopHearingTone() {
@@ -970,12 +1211,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Hearing assist
     fun startHearingAssist(): Boolean {
         clearError(ErrorScope.HEARING_ASSIST)
+        errorLogCoordinator.recordBreadcrumb("Started Hearing Assist")
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Hearing Assist",
+            stopSoundTools = true,
+            stopHearingAssist = false,
+            stopCallMic = true
+        )
         val started = hearingAssistEngine.start()
         if (started) {
             HearingAssistService.startService(getApplication())
-            showNotification("Hearing Assist started")
+            showNotification(conflict ?: "Hearing Assist started")
         } else {
-            showNotification(hearingAssistEngine.errorMessage.value ?: "Could not start audio stream", isError = true)
+            showNotification(
+                hearingAssistEngine.errorMessage.value ?: "Could not start audio stream",
+                isError = true,
+                recordErrorLog = false
+            )
         }
         return started
     }
@@ -1014,8 +1266,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startCallMicTest(): Boolean {
         clearError(ErrorScope.CALL_VOICE)
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Call Mic Test",
+            stopSoundTools = true,
+            stopHearingAssist = true,
+            stopCallMic = false
+        )
         val started = callMicTestEngine.start()
-        if (started) showNotification("Microphone test running")
+        if (started) showNotification(conflict ?: "Microphone test running")
         return started
     }
 
@@ -1049,17 +1307,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Sound tools & Relaxation
     fun startCleanDust() {
         clearError(ErrorScope.AUDIO_TOOLS)
+        errorLogCoordinator.recordBreadcrumb("Started Clean Dust tool")
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Clean Dust",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         soundToolsEngine.startCleanDust(15)
         if (soundToolsEngine.errorMessage.value == null) {
-            showNotification("Dust cleaning vibration pulse started")
+            showNotification(conflict ?: "Dust cleaning vibration pulse started")
         }
     }
 
     fun startDrainMoisture() {
         clearError(ErrorScope.AUDIO_TOOLS)
+        errorLogCoordinator.recordBreadcrumb("Started Drain Moisture tool")
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Drain Moisture",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         soundToolsEngine.startDrainMoisture(15)
         if (soundToolsEngine.errorMessage.value == null) {
-            showNotification("Moisture drainage pulse started")
+            showNotification(conflict ?: "Moisture drainage pulse started")
         }
     }
 
@@ -1083,6 +1355,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRelaxation(sound: RelaxationSound, durationMinutes: Int = _selectedRelaxationMinutes.value) {
         clearError(ErrorScope.AUDIO_TOOLS)
+        val conflict = stopConflictingAudioTools(
+            requestedTool = sound.displayName,
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         _selectedRelaxationMinutes.value = durationMinutes
         soundToolsEngine.startRelaxation(
             sound = sound,
@@ -1090,13 +1368,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoFadeOut = _sleepAutoFadeEnabled.value
         )
         if (soundToolsEngine.errorMessage.value == null) {
-            showNotification("Playing ${sound.displayName} (${durationMinutes}m)")
+            showNotification(conflict ?: "Playing ${sound.displayName} (${durationMinutes}m)")
         }
     }
 
-    fun stopSoundTool() {
+    fun stopSoundTool(silent: Boolean = false) {
+        val wasActive = soundToolsEngine.currentMode.value != ToolMode.IDLE
         soundToolsEngine.stop()
-        showNotification("Audio stopped")
+        if (!silent && wasActive) {
+            showNotification("Audio stopped")
+        }
     }
 
     // Theme & Appearance
@@ -1213,20 +1494,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playChannelCheck(mode: ChannelCheckMode) {
         clearError(ErrorScope.AUDIO_TOOLS)
+        val conflict = stopConflictingAudioTools(
+            requestedTool = mode.label,
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         _lastTestedChannel.value = mode
         soundToolsEngine.playChannelCheckTone(mode, balanceTrim = _channelBalance.value)
         if (soundToolsEngine.errorMessage.value == null) {
             viewModelScope.launch { settingsRepository.markOnboardingStepCompleted(OnboardingStep.CHANNEL_SWEEP) }
-            showNotification("Testing ${mode.label}")
+            showNotification(conflict ?: "Testing ${mode.label}")
         }
     }
 
     fun startFrequencySweep(channel: SweepChannel) {
         clearError(ErrorScope.AUDIO_TOOLS)
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Frequency Sweep",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         soundToolsEngine.startFrequencySweep(channel = channel, balanceTrim = _channelBalance.value)
         if (soundToolsEngine.errorMessage.value == null) {
             viewModelScope.launch { settingsRepository.markOnboardingStepCompleted(OnboardingStep.CHANNEL_SWEEP) }
-            showNotification("Sweeping 20 Hz – 16 kHz (${channel.label})")
+            showNotification(conflict ?: "Sweeping 20 Hz – 16 kHz (${channel.label})")
         }
     }
 
@@ -1239,6 +1532,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun triggerLatencyPulse() {
+        stopConflictingAudioTools(
+            requestedTool = "Latency Pulse",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         _lastLatencyPulseAtMs.value = System.currentTimeMillis()
         soundToolsEngine.playLatencyPulseOnce()
     }
@@ -1274,14 +1573,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startLocatorChirp(side: String = "BOTH") {
         clearError(ErrorScope.AUDIO_TOOLS)
+        errorLogCoordinator.recordBreadcrumb("Started Find My Earbuds chirp ($side)")
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Earbud Locator",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         soundToolsEngine.startLocatorChirp(side, durationSeconds = 15)
         if (soundToolsEngine.errorMessage.value == null) {
-            showNotification("Playing locator alarm on $side earbud(s)")
+            showNotification(conflict ?: "Playing locator alarm on $side earbud(s)")
         }
     }
 
     fun startFitTest() {
         clearError(ErrorScope.AUDIO_TOOLS)
+        errorLogCoordinator.recordBreadcrumb("Started Ear Tip Fit Test")
+        val conflict = stopConflictingAudioTools(
+            requestedTool = "Ear Tip Fit Test",
+            stopSoundTools = false,
+            stopHearingAssist = true,
+            stopCallMic = true
+        )
         _fitTestResult.value = null
         _fitTestProgress.value = 0f
         soundToolsEngine.startFitTestSweep(
@@ -1299,7 +1612,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
         if (soundToolsEngine.errorMessage.value == null) {
-            showNotification("Running acoustic seal test...")
+            showNotification(conflict ?: "Running acoustic seal test...")
         }
     }
 
@@ -1338,6 +1651,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val safeName = cleaned.take(28)
+        errorLogCoordinator.registerSensitiveAlias(safeName)
+        errorLogCoordinator.recordBreadcrumb("Renamed earbuds")
         viewModelScope.launch {
             when (val res = bluetoothRepository.setDeviceName(safeName)) {
                 is DeviceCommandResult.Confirmed -> {
@@ -1559,9 +1874,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         audioTelemetryCoordinator.release()
+        audioRouteMonitor.release()
         soundToolsEngine.stop()
         hearingAssistEngine.stop()
         callMicTestEngine.stop()
+        bluetoothRepository.release()
     }
 
     companion object {
@@ -1571,31 +1888,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return Result.failure(IllegalArgumentException("Paste a JSON array of EQ presets first."))
             }
             return try {
-                val array = org.json.JSONArray(trimmed)
-                if (array.length() == 0) {
+                val rawArray = OfflineJsonParser(trimmed).parseRoot() as? List<*>
+                    ?: return Result.failure(IllegalArgumentException("Expected a JSON array of EQ presets."))
+                if (rawArray.isEmpty()) {
                     return Result.failure(IllegalArgumentException("JSON array is empty — no EQ presets found."))
                 }
                 val parsed = mutableListOf<EqProfile>()
                 val baseTs = System.currentTimeMillis()
-                for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    val name = obj.optString("name", "").trim().take(32)
+                for (i in rawArray.indices) {
+                    val obj = rawArray[i] as? Map<*, *>
+                        ?: return Result.failure(IllegalArgumentException("Preset #${i + 1} must be a JSON object."))
+                    val name = obj["name"]?.toString()?.trim()?.take(32).orEmpty()
                     if (name.isEmpty()) {
                         return Result.failure(IllegalArgumentException("Preset #${i + 1} is missing a non-empty 'name'."))
                     }
-                    val bandsArray = obj.optJSONArray("bands")
+                    val bandsArray = obj["bands"] as? List<*>
                         ?: return Result.failure(IllegalArgumentException("Preset '$name' is missing a 'bands' array."))
-                    if (bandsArray.length() == 0) {
+                    if (bandsArray.isEmpty()) {
                         return Result.failure(IllegalArgumentException("Preset '$name' has an empty 'bands' array."))
                     }
                     val bands = mutableListOf<EqBand>()
-                    for (j in 0 until bandsArray.length()) {
-                        val bObj = bandsArray.getJSONObject(j)
-                        if (!bObj.has("hz") || !bObj.has("gain")) {
+                    for (j in bandsArray.indices) {
+                        val bObj = bandsArray[j] as? Map<*, *>
+                            ?: return Result.failure(IllegalArgumentException("Band #${j + 1} in '$name' must be a JSON object."))
+                        val rawHz = bObj["hz"] as? Number
+                        val rawGainNum = bObj["gain"] as? Number
+                        if (rawHz == null || rawGainNum == null) {
                             return Result.failure(IllegalArgumentException("Band #${j + 1} in '$name' must include 'hz' and 'gain'."))
                         }
-                        val hz = bObj.getInt("hz")
-                        val rawGain = bObj.getDouble("gain").toFloat()
+                        val hz = rawHz.toInt()
+                        val rawGain = rawGainNum.toFloat()
                         if (rawGain.isNaN() || rawGain.isInfinite()) {
                             return Result.failure(IllegalArgumentException("Band ${hz}Hz in '$name' has an invalid gain."))
                         }

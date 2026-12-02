@@ -21,6 +21,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -32,7 +33,8 @@ enum class ToolMode(val durationSeconds: Int = 0, val amplitude: Float = 0f) {
     FIND_MY_EARBUDS(15, 0.65f),
     FIT_TEST(5, 0.35f),
     CHANNEL_CHECK(2, 0.30f),
-    FREQUENCY_SWEEP(12, 0.25f)
+    FREQUENCY_SWEEP(12, 0.25f),
+    HEARING_CALIBRATION(0, 0.15f)
 }
 
 enum class RelaxationSound(val displayName: String) {
@@ -78,6 +80,12 @@ class SoundToolsEngine(
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val isPlaying = AtomicBoolean(false)
+    private val playbackGeneration = AtomicLong(0L)
+    private val trackLock = Any()
+    @Volatile
+    private var duckMultiplier: Float = 1.0f
+    @Volatile
+    private var liveToneAmplitude: Float = 0.15f
     private var playbackJob: Job? = null
     private var audioTrack: AudioTrack? = null
     private var lastAutoFadeEnabled: Boolean = true
@@ -87,12 +95,17 @@ class SoundToolsEngine(
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (isPlaying.get()) {
                     _errorMessage.value = "Audio paused because another app or call claimed audio focus."
                     stop()
                 }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                duckMultiplier = 0.25f
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                duckMultiplier = 1.0f
             }
         }
     }
@@ -180,14 +193,16 @@ class SoundToolsEngine(
         _currentMode.value = ToolMode.CLEAN_DUST
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createTrackOrReportError("Unable to start Clean Dust audio output.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -195,16 +210,17 @@ class SoundToolsEngine(
                 var phase = 0.0
                 val startTime = System.currentTimeMillis()
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
                     _progressSeconds.value = elapsedSec
                     if (elapsedSec >= durationSeconds) break
 
                     val progress = (elapsedSec.toDouble() / durationSeconds).coerceIn(0.0, 1.0)
                     val freq = 350.0 + progress * 300.0
+                    val amp = ToolMode.CLEAN_DUST.amplitude * duckMultiplier
 
                     for (i in buffer.indices) {
-                        val sample = sin(phase) * ToolMode.CLEAN_DUST.amplitude
+                        val sample = sin(phase) * amp
                         buffer[i] = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
                         phase += 2.0 * PI * freq / sampleRate
                         if (phase > 2.0 * PI) phase -= 2.0 * PI
@@ -216,9 +232,11 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Clean Dust playback error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Clean Dust playback error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -230,14 +248,16 @@ class SoundToolsEngine(
         _currentMode.value = ToolMode.DRAIN_MOISTURE
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createTrackOrReportError("Unable to start Drain Moisture audio output.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -245,13 +265,14 @@ class SoundToolsEngine(
                 var phase = 0.0
                 val startTime = System.currentTimeMillis()
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
                     _progressSeconds.value = elapsedSec
                     if (elapsedSec >= durationSeconds) break
 
                     val cycleSec = (System.currentTimeMillis() % 1000) / 1000.0
-                    val amp = if (cycleSec < 0.6) ToolMode.DRAIN_MOISTURE.amplitude.toDouble() else 0.05
+                    val baseAmp = if (cycleSec < 0.6) ToolMode.DRAIN_MOISTURE.amplitude.toDouble() else 0.05
+                    val amp = baseAmp * duckMultiplier
                     val freq = 145.0
 
                     for (i in buffer.indices) {
@@ -267,9 +288,11 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Drain Moisture playback error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Drain Moisture playback error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -291,14 +314,16 @@ class SoundToolsEngine(
         _totalDurationSeconds.value = totalSec
         _progressSeconds.value = 0
         _isFadingOut.value = false
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createTrackOrReportError("Unable to start Relaxation audio output.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -308,7 +333,7 @@ class SoundToolsEngine(
                 var wavePhase = 0.0
                 val startTime = System.currentTimeMillis()
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedMillis = System.currentTimeMillis() - startTime
                     val elapsedSec = (elapsedMillis / 1000L).toInt()
                     _progressSeconds.value = elapsedSec
@@ -318,7 +343,7 @@ class SoundToolsEngine(
                         elapsedMillis = elapsedMillis,
                         totalMillis = totalMillis,
                         fadeEnabled = autoFadeOut
-                    )
+                    ) * duckMultiplier
                     _isFadingOut.value = SleepFadeCalculator.isFadingOut(
                         elapsedMillis = elapsedMillis,
                         totalMillis = totalMillis,
@@ -368,42 +393,61 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Soundscape playback error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Soundscape playback error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
 
-    fun playHearingTestTone(freqHz: Double, amplitude: Float = 0.15f, durationMs: Long = 600) {
+    fun updateHearingToneAmplitude(amplitude: Float) {
+        liveToneAmplitude = amplitude.coerceIn(0.01f, 0.4f)
+    }
+
+    fun playHearingTestTone(
+        freqHz: Double,
+        amplitude: Float = 0.15f,
+        durationMs: Long = 600,
+        loop: Boolean = false
+    ) {
         stop()
         _errorMessage.value = null
         if (!acquireTransientAudioFocus()) return
+        liveToneAmplitude = amplitude.coerceIn(0.01f, 0.4f)
+        if (loop || durationMs <= 0L) {
+            _currentMode.value = ToolMode.HEARING_CALIBRATION
+        }
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
+
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createTrackOrReportError("Unable to play test tone on audio device.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
-                val totalSamples = (sampleRate * (durationMs / 1000.0)).toInt()
+                val continuous = loop || durationMs <= 0L
+                val totalSamples = if (continuous) Int.MAX_VALUE else (sampleRate * (durationMs / 1000.0)).toInt().coerceAtLeast(1)
                 val buffer = ShortArray(1024)
                 var phase = 0.0
                 var sampleCount = 0
 
                 val rampSamples = (sampleRate * 0.02).toInt().coerceAtLeast(1)
-                val safeAmp = amplitude.coerceIn(0.01f, 0.4f)
 
-                while (isActive && isPlaying.get() && sampleCount < totalSamples) {
-                    val chunkSize = minOf(buffer.size, totalSamples - sampleCount)
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen && sampleCount < totalSamples) {
+                    val chunkSize = if (continuous) buffer.size else minOf(buffer.size, totalSamples - sampleCount)
+                    val safeAmp = liveToneAmplitude * duckMultiplier
                     for (i in 0 until chunkSize) {
                         val currentSample = sampleCount + i
                         val env = when {
                             currentSample < rampSamples -> currentSample.toFloat() / rampSamples
-                            currentSample > totalSamples - rampSamples -> (totalSamples - currentSample).toFloat() / rampSamples
+                            !continuous && currentSample > totalSamples - rampSamples -> (totalSamples - currentSample).toFloat() / rampSamples
                             else -> 1.0f
                         }
                         val sample = sin(phase) * safeAmp * env
@@ -416,12 +460,18 @@ class SoundToolsEngine(
                         _errorMessage.value = "Audio stream failed while playing tone."
                         break
                     }
-                    sampleCount += chunkSize
+                    if (!continuous) {
+                        sampleCount += chunkSize
+                    } else if (sampleCount < rampSamples) {
+                        sampleCount += chunkSize
+                    }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Tone playback error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Tone playback error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -431,13 +481,16 @@ class SoundToolsEngine(
         _errorMessage.value = null
         if (!acquireTransientAudioFocus()) return
         _currentMode.value = ToolMode.CHANNEL_CHECK
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
+
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createStereoTrackOrReportError("Unable to open stereo audio channel.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -457,8 +510,9 @@ class SoundToolsEngine(
                     ChannelCheckMode.PHASE_CHECK -> 330.0
                 }
 
-                while (isActive && isPlaying.get() && sampleCount < totalSamples) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen && sampleCount < totalSamples) {
                     val chunkPairs = minOf(buffer.size / 2, totalSamples - sampleCount)
+                    val amp = ToolMode.CHANNEL_CHECK.amplitude * duckMultiplier
                     for (i in 0 until chunkPairs) {
                         val idx = sampleCount + i
                         val env = when {
@@ -466,7 +520,7 @@ class SoundToolsEngine(
                             idx > totalSamples - rampSamples -> (totalSamples - idx).toFloat() / rampSamples
                             else -> 1.0f
                         }
-                        val tone = sin(phase) * ToolMode.CHANNEL_CHECK.amplitude * env
+                        val tone = sin(phase) * amp * env
                         val (lSample, rSample) = when (mode) {
                             ChannelCheckMode.LEFT_ONLY -> (tone * baseLeftGain) to 0.0
                             ChannelCheckMode.RIGHT_ONLY -> 0.0 to (tone * baseRightGain)
@@ -486,9 +540,11 @@ class SoundToolsEngine(
                     sampleCount += chunkPairs
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Channel check error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Channel check error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -507,14 +563,16 @@ class SoundToolsEngine(
         _progressSeconds.value = 0
         _sweepProgress.value = 0f
         _sweepHz.value = FrequencySweepCalculator.MIN_HZ
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createStereoTrackOrReportError("Unable to start 20Hz–16kHz frequency sweep.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -526,7 +584,7 @@ class SoundToolsEngine(
                 val baseLeft = 1f - trim.coerceAtLeast(0f)
                 val baseRight = 1f + trim.coerceAtMost(0f)
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedMillis = System.currentTimeMillis() - startTime
                     if (elapsedMillis >= totalMillis) break
                     val progress = (elapsedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
@@ -537,7 +595,7 @@ class SoundToolsEngine(
 
                     val fadeIn = (elapsedMillis / 150f).coerceIn(0f, 1f)
                     val fadeOut = ((totalMillis - elapsedMillis) / 250f).coerceIn(0f, 1f)
-                    val amp = ToolMode.FREQUENCY_SWEEP.amplitude * minOf(fadeIn, fadeOut)
+                    val amp = ToolMode.FREQUENCY_SWEEP.amplitude * minOf(fadeIn, fadeOut) * duckMultiplier
 
                     val leftMul = when (channel) {
                         SweepChannel.LEFT -> baseLeft
@@ -564,9 +622,11 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Frequency sweep error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Frequency sweep error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -576,16 +636,47 @@ class SoundToolsEngine(
     }
 
     fun stop() {
-        isPlaying.getAndSet(false)
-        playbackJob?.cancel()
-        playbackJob = null
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (_: Exception) {}
-        audioTrack = null
+        stopInternal(incrementGeneration = true)
+    }
+
+    private fun stopIfGeneration(expectedGen: Long) {
+        if (playbackGeneration.get() == expectedGen) {
+            stopInternal(incrementGeneration = false)
+        }
+    }
+
+    private fun attachTrackIfActive(track: AudioTrack, expectedGen: Long): Boolean {
+        synchronized(trackLock) {
+            if (!isPlaying.get() || playbackGeneration.get() != expectedGen) {
+                try { track.release() } catch (_: Exception) {}
+                return false
+            }
+            audioTrack = track
+            return true
+        }
+    }
+
+    private fun stopInternal(incrementGeneration: Boolean) {
+        if (incrementGeneration) {
+            playbackGeneration.incrementAndGet()
+        }
+        isPlaying.set(false)
+        duckMultiplier = 1.0f
+        if (incrementGeneration) {
+            playbackJob?.cancel()
+            playbackJob = null
+        } else {
+            playbackJob = null
+        }
+        synchronized(trackLock) {
+            try {
+                audioTrack?.pause()
+                audioTrack?.flush()
+                audioTrack?.stop()
+                audioTrack?.release()
+            } catch (_: Exception) {}
+            audioTrack = null
+        }
         releaseAudioFocus()
         _currentMode.value = ToolMode.IDLE
         _progressSeconds.value = 0
@@ -601,14 +692,16 @@ class SoundToolsEngine(
         _currentMode.value = ToolMode.FIND_MY_EARBUDS
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createStereoTrackOrReportError("Unable to start Find My Earbuds alarm.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             try {
                 track.play()
                 val sampleRate = 44100
@@ -619,13 +712,13 @@ class SoundToolsEngine(
                 val playLeft = side == "LEFT" || side == "BOTH"
                 val playRight = side == "RIGHT" || side == "BOTH"
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedSec = ((System.currentTimeMillis() - startTime) / 1000).toInt()
                     _progressSeconds.value = elapsedSec
                     if (elapsedSec >= durationSeconds) break
 
                     val ramp = (elapsedSec.toFloat() / 3f).coerceIn(0.2f, 1.0f)
-                    val targetAmp = ToolMode.FIND_MY_EARBUDS.amplitude * ramp
+                    val targetAmp = ToolMode.FIND_MY_EARBUDS.amplitude * ramp * duckMultiplier
 
                     val cycleTime = (System.currentTimeMillis() % 500) / 500.0
                     val freq = 2400.0 + cycleTime * 2000.0
@@ -647,9 +740,11 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Locator alarm error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Locator alarm error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
+                stopIfGeneration(gen)
             }
         }
     }
@@ -662,14 +757,16 @@ class SoundToolsEngine(
         val durationSeconds = 5
         _totalDurationSeconds.value = durationSeconds
         _progressSeconds.value = 0
+        duckMultiplier = 1.0f
         isPlaying.set(true)
+        val gen = playbackGeneration.get()
 
         playbackJob = coroutineScope.launch(Dispatchers.Default) {
             val track = createStereoTrackOrReportError("Unable to start Fit Test sweep.") ?: run {
-                stop()
+                stopIfGeneration(gen)
                 return@launch
             }
-            audioTrack = track
+            if (!attachTrackIfActive(track, gen)) return@launch
             var completedNormally = false
             try {
                 track.play()
@@ -679,7 +776,7 @@ class SoundToolsEngine(
                 val startTime = System.currentTimeMillis()
                 val totalMillis = durationSeconds * 1000L
 
-                while (isActive && isPlaying.get()) {
+                while (isActive && isPlaying.get() && playbackGeneration.get() == gen) {
                     val elapsedMillis = System.currentTimeMillis() - startTime
                     val progress = (elapsedMillis.toFloat() / totalMillis).coerceIn(0f, 1f)
                     onProgress(progress)
@@ -689,8 +786,9 @@ class SoundToolsEngine(
                     }
 
                     val freq = 50.0 * Math.pow(160.0, progress.toDouble())
+                    val amp = ToolMode.FIT_TEST.amplitude * duckMultiplier
                     for (i in 0 until buffer.size step 2) {
-                        val sample = sin(phase) * ToolMode.FIT_TEST.amplitude
+                        val sample = sin(phase) * amp
                         val sShort = (sample * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
                         buffer[i] = sShort
                         buffer[i + 1] = sShort
@@ -704,10 +802,12 @@ class SoundToolsEngine(
                     }
                 }
             } catch (e: Exception) {
-                _errorMessage.value = "Fit test error: ${e.message ?: "Audio unavailable"}"
+                if (playbackGeneration.get() == gen) {
+                    _errorMessage.value = "Fit test error: ${e.message ?: "Audio unavailable"}"
+                }
             } finally {
-                stop()
-                if (completedNormally) {
+                stopIfGeneration(gen)
+                if (completedNormally && playbackGeneration.get() == gen) {
                     onFinished(true, true)
                 }
             }

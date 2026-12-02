@@ -5,11 +5,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +26,8 @@ import kotlin.math.sqrt
  * for testing earbud call voice pickup cleanly without saving audio.
  */
 class CallMicTestEngine(private val context: Context) {
+
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private val _phase = MutableStateFlow(HearingAssistPhase.STOPPED)
     val phase: StateFlow<HearingAssistPhase> = _phase.asStateFlow()
@@ -47,6 +51,20 @@ class CallMicTestEngine(private val context: Context) {
     private var workerThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isRunning.get()) {
+                    _errorMessage.value = "Microphone test paused because another app or call claimed audio focus."
+                    stop()
+                }
+            }
+        }
+    }
 
     fun setMonitorEnabled(enabled: Boolean) {
         _monitorEnabled.value = enabled
@@ -54,6 +72,59 @@ class CallMicTestEngine(private val context: Context) {
 
     fun clearError() {
         _errorMessage.value = null
+    }
+
+    private fun acquireAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        return try {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                activeFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_VOICE_CALL,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+            if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                hasAudioFocus = true
+                true
+            } else {
+                _phase.value = HearingAssistPhase.ERROR
+                _errorMessage.value = "Audio focus unavailable — pause active call or media and retry."
+                false
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun releaseAudioFocus() {
+        val am = audioManager ?: return
+        if (!hasAudioFocus && activeFocusRequest == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (_: Exception) {
+        } finally {
+            activeFocusRequest = null
+            hasAudioFocus = false
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -74,6 +145,10 @@ class CallMicTestEngine(private val context: Context) {
         _phase.value = HearingAssistPhase.PREPARING_AUDIO
         _errorMessage.value = null
 
+        if (!acquireAudioFocus()) {
+            return false
+        }
+
         return try {
             val minRec = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
@@ -86,6 +161,7 @@ class CallMicTestEngine(private val context: Context) {
                 AudioFormat.ENCODING_PCM_16BIT
             )
             if (minRec <= 0 || minPlay <= 0) {
+                releaseAudioFocus()
                 _phase.value = HearingAssistPhase.ERROR
                 _errorMessage.value = "Device microphone or audio buffer is unavailable."
                 return false
@@ -118,6 +194,7 @@ class CallMicTestEngine(private val context: Context) {
             if (record.state != AudioRecord.STATE_INITIALIZED || track.state != AudioTrack.STATE_INITIALIZED) {
                 try { record.release() } catch (_: Exception) {}
                 try { track.release() } catch (_: Exception) {}
+                releaseAudioFocus()
                 _phase.value = HearingAssistPhase.ERROR
                 _errorMessage.value = "Could not open microphone stream for Call Voice Test."
                 return false
@@ -134,13 +211,17 @@ class CallMicTestEngine(private val context: Context) {
             workerThread = Thread({
                 val buf = ShortArray(BUFFER_FRAMES)
                 val attenuated = ShortArray(BUFFER_FRAMES)
+                var unexpectedError = false
                 while (isRunning.get()) {
                     val read = try {
                         audioRecord?.read(buf, 0, BUFFER_FRAMES) ?: -1
                     } catch (_: Exception) {
                         -1
                     }
-                    if (read <= 0) break
+                    if (read <= 0) {
+                        unexpectedError = isRunning.get()
+                        break
+                    }
 
                     var sumSq = 0.0
                     var maxAbs = 0
@@ -166,6 +247,15 @@ class CallMicTestEngine(private val context: Context) {
                         } catch (_: Exception) {}
                     }
                 }
+                if (unexpectedError && isRunning.getAndSet(false)) {
+                    releaseResources()
+                    releaseAudioFocus()
+                    _signalLevelDb.value = -60.0f
+                    _normalizedLevel.value = 0.0f
+                    _isClipping.value = false
+                    _errorMessage.value = "Microphone stream was interrupted."
+                    _phase.value = HearingAssistPhase.ERROR
+                }
             }, "CallMicTest-Worker").apply {
                 priority = Thread.NORM_PRIORITY + 1
                 start()
@@ -173,11 +263,13 @@ class CallMicTestEngine(private val context: Context) {
             true
         } catch (se: SecurityException) {
             releaseResources()
+            releaseAudioFocus()
             _phase.value = HearingAssistPhase.ERROR
             _errorMessage.value = "Microphone access denied. Grant permission to test your mic."
             false
         } catch (e: Exception) {
             releaseResources()
+            releaseAudioFocus()
             _phase.value = HearingAssistPhase.ERROR
             _errorMessage.value = "Mic test failed: ${e.message ?: "Audio device busy"}"
             false
@@ -193,6 +285,7 @@ class CallMicTestEngine(private val context: Context) {
         } catch (_: Exception) {}
         workerThread = null
         releaseResources()
+        releaseAudioFocus()
         _signalLevelDb.value = -60.0f
         _normalizedLevel.value = 0.0f
         _isClipping.value = false

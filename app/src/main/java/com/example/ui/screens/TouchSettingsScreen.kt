@@ -80,6 +80,7 @@ import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -101,6 +102,7 @@ fun TouchSettingsScreen(
 
     var simulatedEventText by remember { mutableStateOf<String?>(null) }
     var simulatedActionName by remember { mutableStateOf<String?>(null) }
+    var simulatorClearJob by remember { mutableStateOf<Job?>(null) }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_touch_settings),
@@ -232,33 +234,31 @@ fun TouchSettingsScreen(
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
                             .pointerInput(selectedSide, activeConfig) {
+                                val scheduleClear = {
+                                    simulatorClearJob?.cancel()
+                                    simulatorClearJob = coroutineScope.launch {
+                                        delay(2500)
+                                        simulatedEventText = null
+                                    }
+                                }
                                 detectTapGestures(
                                     onTap = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         simulatedEventText = "Single Tap on ${selectedSide.displayName}"
                                         simulatedActionName = activeConfig.oneTap.displayName
-                                        coroutineScope.launch {
-                                            delay(2500)
-                                            simulatedEventText = null
-                                        }
+                                        scheduleClear()
                                     },
                                     onDoubleTap = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         simulatedEventText = "Double Tap on ${selectedSide.displayName}"
                                         simulatedActionName = activeConfig.twoTap.displayName
-                                        coroutineScope.launch {
-                                            delay(2500)
-                                            simulatedEventText = null
-                                        }
+                                        scheduleClear()
                                     },
                                     onLongPress = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         simulatedEventText = "Tap & Hold on ${selectedSide.displayName}"
                                         simulatedActionName = activeConfig.tapAndHold.displayName
-                                        coroutineScope.launch {
-                                            delay(2500)
-                                            simulatedEventText = null
-                                        }
+                                        scheduleClear()
                                     }
                                 )
                             }

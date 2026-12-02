@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.ToolMode
+import com.example.domain.ConnectionPhase
 import com.example.domain.ErrorScope
+import com.example.domain.SignalQualityBand
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
@@ -66,6 +68,8 @@ fun FindMyEarbudsScreen(
     modifier: Modifier = Modifier
 ) {
     val soundMode by viewModel.soundToolsEngine.currentMode.collectAsState()
+    val connectionState by viewModel.bluetoothRepository.connectionState.collectAsState()
+    val signalQuality by viewModel.signalQualityState.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
     val isChirping = soundMode == ToolMode.FIND_MY_EARBUDS
     val eclipseColors = LocalEclipseColors.current
@@ -85,7 +89,7 @@ fun FindMyEarbudsScreen(
     EclipseScreenScaffold(
         title = stringResource(R.string.title_find_earbuds),
         onBack = {
-            viewModel.stopSoundTool()
+            viewModel.stopSoundTool(silent = true)
             viewModel.navigateBack()
         },
         inlineError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS },
@@ -182,16 +186,33 @@ fun FindMyEarbudsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val radarHeadline = when {
+                    connectionState.phase != ConnectionPhase.READY -> "PROXIMITY RADAR: STANDBY (NOT CONNECTED)"
+                    signalQuality.band == SignalQualityBand.DEMO -> "PROXIMITY RADAR: VIRTUAL TEST SESSION"
+                    signalQuality.rssiDbm == null -> "PROXIMITY RADAR: CONNECTED (RSSI UNAVAILABLE)"
+                    signalQuality.rssiDbm!! >= -58 -> "PROXIMITY RADAR: VERY CLOSE (< 1.5 METERS)"
+                    signalQuality.rssiDbm!! >= -70 -> "PROXIMITY RADAR: NEARBY (~2–4 METERS)"
+                    signalQuality.rssiDbm!! >= -82 -> "PROXIMITY RADAR: ACROSS ROOM (~5–8 METERS)"
+                    else -> "PROXIMITY RADAR: WEAK / FAR (> 8 METERS)"
+                }
+                val radarSubtext = if (connectionState.phase == ConnectionPhase.READY) {
+                    signalQuality.summary
+                } else {
+                    "Audio chime still plays over active phone/media routing"
+                }
+
                 Text(
-                    text = "PROXIMITY RADAR: NEARBY (~2 METERS)",
+                    text = radarHeadline,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.tertiary,
-                    letterSpacing = 1.sp
+                    letterSpacing = 1.sp,
+                    textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Signal: -62 dBm • Connected via BLE",
+                    text = radarSubtext,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         }

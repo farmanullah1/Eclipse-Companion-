@@ -46,10 +46,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,12 +101,7 @@ fun ChannelLatencyScreen(
 
     var autoMetronomeRunning by remember { mutableStateOf(false) }
     var selectedSweepChannel by remember { mutableStateOf(SweepChannel.BOTH) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            viewModel.stopFrequencySweep()
-        }
-    }
+    var draftBalance by remember(balance) { mutableFloatStateOf(balance) }
 
     LaunchedEffect(autoMetronomeRunning) {
         while (autoMetronomeRunning) {
@@ -227,8 +222,8 @@ fun ChannelLatencyScreen(
                     }
 
                     val balanceLabel = when {
-                        balance < -0.04f -> "${(-balance * 100).roundToInt()}% Left"
-                        balance > 0.04f -> "${(balance * 100).roundToInt()}% Right"
+                        draftBalance < -0.04f -> "${(-draftBalance * 100).roundToInt()}% Left"
+                        draftBalance > 0.04f -> "${(draftBalance * 100).roundToInt()}% Right"
                         else -> "Centered (0%)"
                     }
                     Row(
@@ -249,8 +244,9 @@ fun ChannelLatencyScreen(
                     }
 
                     Slider(
-                        value = balance,
-                        onValueChange = { viewModel.setChannelBalance(it) },
+                        value = draftBalance,
+                        onValueChange = { draftBalance = it },
+                        onValueChangeFinished = { viewModel.setChannelBalance(draftBalance) },
                         valueRange = -1.0f..1.0f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -268,6 +264,7 @@ fun ChannelLatencyScreen(
                         TextButton(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                draftBalance = 0.0f
                                 viewModel.setChannelBalance(0.0f)
                             },
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),

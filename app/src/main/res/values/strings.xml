@@ -246,4 +246,20 @@
     <string name="studio_tab_channel">L/R &amp; Sweep</string>
     <string name="studio_tab_diag">Diagnostics</string>
     <string name="profile_memory_badge">Profile Synced</string>
+
+    <!-- Error Log & Crash History -->
+    <string name="title_error_log">Error Log</string>
+    <string name="error_log_hub_title">Error Log &amp; Crash History</string>
+    <string name="error_log_hub_subtitle">Automatic offline capture of crashes and non-fatal Bluetooth or audio issues with sensitive details redacted</string>
+    <string name="error_log_open_cta">Open Error Log</string>
+    <string name="error_log_privacy_title">Offline &amp; Privacy-Redacted</string>
+    <string name="error_log_privacy_body">Stored locally (max 200 entries) with zero internet access. MAC addresses, device aliases, user paths, emails, and tokens are automatically redacted.</string>
+    <string name="error_log_search_hint">Search errors, stack traces, context, or steps</string>
+    <string name="error_log_clear_cta">Clear</string>
+    <string name="error_log_clear_dialog_title">Clear Error Logs?</string>
+    <string name="error_log_clear_dialog_body">Remove resolved issues or wipe all stored error and crash history on this device.</string>
+    <string name="error_log_empty_title">No Errors Captured</string>
+    <string name="error_log_empty_body">Everything is running cleanly. Any crashes, Bluetooth GATT failures, or audio interruptions will be logged here automatically.</string>
+    <string name="error_log_empty_filtered_title">No Matching Error Entries</string>
+    <string name="error_log_empty_filtered_body">Try clearing your search query or adjusting the status, severity, and cause filters.</string>
 </resources>

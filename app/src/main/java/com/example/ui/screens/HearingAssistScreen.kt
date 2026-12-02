@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -94,6 +95,14 @@ fun HearingAssistScreen(
     var speechClarity by remember { mutableStateOf(settings.speechClarity) }
     var rumbleReduction by remember { mutableStateOf(settings.rumbleReduction) }
     var limiterEnabled by remember { mutableStateOf(settings.limiterEnabled) }
+
+    LaunchedEffect(settings) {
+        inputGain = settings.inputGain
+        outputGain = settings.outputGain
+        speechClarity = settings.speechClarity
+        rumbleReduction = settings.rumbleReduction
+        limiterEnabled = settings.limiterEnabled
+    }
 
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current

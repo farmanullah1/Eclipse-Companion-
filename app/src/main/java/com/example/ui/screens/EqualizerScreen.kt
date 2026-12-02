@@ -98,6 +98,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -211,6 +212,7 @@ fun EqualizerScreen(
         HearingCalibrationDialog(
             onDismiss = { showHearingWizard = false },
             onPlayTone = { freq, amp -> viewModel.playHearingTone(freq, amp) },
+            onUpdateToneAmplitude = { amp -> viewModel.updateHearingToneAmplitude(amp) },
             onStopTone = { viewModel.stopHearingTone() },
             onApplyCompensation = { results -> viewModel.applyHearingTestCompensation(results) }
         )
@@ -1261,7 +1263,6 @@ private fun PresetControlRow(
         Button(
             onClick = onSavePreset,
             modifier = Modifier
-                .weight(1.3f)
                 .heightIn(min = 48.dp)
                 .testTag("save_preset_button"),
             colors = ButtonDefaults.buttonColors(
@@ -1272,13 +1273,17 @@ private fun PresetControlRow(
         ) {
             Icon(Icons.Default.BookmarkBorder, contentDescription = null, modifier = Modifier.size(15.dp))
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Save Preset", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = "Save Preset",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         OutlinedButton(
             onClick = onExport,
             modifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("export_preset_button"),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
@@ -1292,13 +1297,17 @@ private fun PresetControlRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Export", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = "Export",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         OutlinedButton(
             onClick = onImport,
             modifier = Modifier
-                .weight(1f)
                 .heightIn(min = 48.dp)
                 .testTag("import_preset_button"),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
@@ -1312,7 +1321,12 @@ private fun PresetControlRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(4.dp))
-            Text("Import", style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = "Import",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1364,6 +1378,8 @@ fun EqBandVerticalSlider(
     val haptic = LocalHapticFeedback.current
     var componentHeightPx by remember { mutableFloatStateOf(if (isLandscape) 90f else 130f) }
     val onGainUpdated by rememberUpdatedState(onGainChanged)
+    val currentGain by rememberUpdatedState(band.gainDb)
+    var dragGain by remember(band.centerHz) { mutableFloatStateOf(band.gainDb) }
 
     val bandDescription = "${band.displayFrequency} band"
     val gainDescription = String.format("%.1f dB", band.gainDb)
@@ -1445,19 +1461,27 @@ fun EqBandVerticalSlider(
                 .width(28.dp)
                 .height(trackHeightDp)
                 .onSizeChanged { componentHeightPx = it.height.toFloat() }
-                .pointerInput(band.centerHz, band.gainDb) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val height = if (componentHeightPx > 0) componentHeightPx else 120f
-                        val dbPerPx = 24.0f / height
-                        val deltaDb = -dragAmount * dbPerPx
-                        val newGain = (band.gainDb + deltaDb).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
-                        val rounded = Math.round(newGain * 2) / 2.0f
-                        if ((band.gainDb > 0f && rounded <= 0f) || (band.gainDb < 0f && rounded >= 0f) || (rounded == 0.0f && band.gainDb != 0.0f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                .pointerInput(band.centerHz) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragGain = currentGain
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val height = if (componentHeightPx > 0) componentHeightPx else 120f
+                            val dbPerPx = 24.0f / height
+                            val deltaDb = -dragAmount * dbPerPx
+                            val prevRounded = Math.round(dragGain * 2) / 2.0f
+                            dragGain = (dragGain + deltaDb).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
+                            val rounded = Math.round(dragGain * 2) / 2.0f
+                            if (rounded != prevRounded) {
+                                if ((prevRounded > 0f && rounded <= 0f) || (prevRounded < 0f && rounded >= 0f) || (rounded == 0.0f && prevRounded != 0.0f)) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onGainUpdated(rounded)
+                            }
                         }
-                        onGainUpdated(rounded)
-                    }
+                    )
                 }
                 .pointerInput(band.centerHz) {
                     detectTapGestures(

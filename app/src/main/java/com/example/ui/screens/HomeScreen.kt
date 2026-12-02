@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -516,6 +517,9 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
 
+                            val isConnecting = connectionState.phase == ConnectionPhase.CONNECTING ||
+                                connectionState.phase == ConnectionPhase.DISCOVERING_SERVICES
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -524,10 +528,18 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
+                                        .background(
+                                            if (isConnecting) MaterialTheme.colorScheme.secondary
+                                            else MaterialTheme.colorScheme.primary
+                                        )
                                 )
                                 Text(
-                                    text = if (lastDeviceAddr != null) "SAVED • READY TO RECONNECT" else "STANDBY • NOT CONNECTED",
+                                    text = when {
+                                        connectionState.phase == ConnectionPhase.DISCOVERING_SERVICES -> "CONNECTED • SYNCING SERVICES…"
+                                        connectionState.phase == ConnectionPhase.CONNECTING -> "CONNECTING TO EARBUDS…"
+                                        lastDeviceAddr != null -> "SAVED • READY TO RECONNECT"
+                                        else -> "STANDBY • NOT CONNECTED"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     letterSpacing = 1.5.sp
@@ -546,6 +558,7 @@ fun HomeScreen(
                                         viewModel.navigateTo(AppScreen.SCAN)
                                     }
                                 },
+                                enabled = !isConnecting,
                                 shape = RoundedCornerShape(32.dp),
                                 modifier = Modifier
                                     .fillMaxWidth(0.88f)
@@ -556,17 +569,35 @@ fun HomeScreen(
                                     contentColor = MaterialTheme.colorScheme.onSecondary
                                 )
                             ) {
-                                Text(
-                                    text = if (lastDeviceAddr != null) "RECONNECT" else "CONNECT EARBUDS",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    letterSpacing = 1.5.sp
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (isConnecting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = if (connectionState.phase == ConnectionPhase.DISCOVERING_SERVICES) {
+                                            "SYNCING SERVICES…"
+                                        } else {
+                                            "CONNECTING…"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        letterSpacing = 1.2.sp
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (lastDeviceAddr != null) "RECONNECT" else "CONNECT EARBUDS",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        letterSpacing = 1.5.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
 
                             OutlinedButton(

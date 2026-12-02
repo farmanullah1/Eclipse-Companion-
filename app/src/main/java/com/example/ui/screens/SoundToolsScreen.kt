@@ -71,7 +71,7 @@ fun SoundToolsScreen(
     val totalSec by viewModel.soundToolsEngine.totalDurationSeconds.collectAsState()
     val activeTab by viewModel.selectedSoundTool.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
-    val isRunning = currentMode != ToolMode.IDLE
+    val isRunning = currentMode == ToolMode.CLEAN_DUST || currentMode == ToolMode.DRAIN_MOISTURE
     val haptic = LocalHapticFeedback.current
 
     val infiniteTransition = rememberInfiniteTransition(label = "acoustic_pulse")
@@ -100,8 +100,13 @@ fun SoundToolsScreen(
             ),
             selectedIndex = if (activeTab == ToolMode.CLEAN_DUST) 0 else 1,
             onSelect = { idx ->
-                if (!isRunning) {
-                    viewModel.selectedSoundTool.value = if (idx == 0) ToolMode.CLEAN_DUST else ToolMode.DRAIN_MOISTURE
+                val targetTool = if (idx == 0) ToolMode.CLEAN_DUST else ToolMode.DRAIN_MOISTURE
+                if (targetTool != activeTab) {
+                    if (isRunning) {
+                        viewModel.stopSoundTool(silent = true)
+                        viewModel.showNotification("Stopped active pulse to switch mode")
+                    }
+                    viewModel.selectedSoundTool.value = targetTool
                 }
             },
             testTagPrefix = "sound_tool_tab"

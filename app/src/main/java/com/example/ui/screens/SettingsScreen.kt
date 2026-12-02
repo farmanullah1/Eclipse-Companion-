@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
@@ -68,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -137,6 +139,8 @@ fun SettingsScreen(
     val earbudFinish by viewModel.earbudFinish.collectAsState()
     val activeEqProfile by viewModel.activeEqProfile.collectAsState()
     val eqImportError by viewModel.eqImportError.collectAsState()
+    val openErrorLogCount by viewModel.openErrorLogCount.collectAsState()
+    val errorLogs by viewModel.errorLogs.collectAsState()
     val eclipseColors = LocalEclipseColors.current
 
     var showClearDialog by remember { mutableStateOf(false) }
@@ -206,7 +210,7 @@ fun SettingsScreen(
     val showPaletteCard = matchesSection(SettingsCategoryFilter.THEME, "visual palette obsidian cyberpunk studio gold colors theme")
     val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent ear tip seal fit reminder cadence")
     val showEqPortabilityCard = matchesSection(SettingsCategoryFilter.AUDIO, "eq equalizer 10-band json export import backup restore full settings file audio")
-    val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start checklist tour help manual guide")
+    val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start checklist tour help manual guide error log crash bug diagnostics")
     val showClearButton = matchesSection(SettingsCategoryFilter.DEVICE, "clear local data reset delete preferences")
 
     EclipseScreenScaffold(
@@ -650,7 +654,6 @@ fun SettingsScreen(
                                         selected = fontScalePreference == scale,
                                         onClick = { viewModel.setFontScalePreference(scale) },
                                         showCheckWhenSelected = true,
-                                        modifier = Modifier.weight(1f),
                                         testTag = "font_scale_${scale.name.lowercase()}"
                                     )
                                 }
@@ -881,6 +884,7 @@ fun SettingsScreen(
 
                     if (showBatteryCard) {
                     // Battery Threshold & Fit Reminder Cadence Card
+                    var draftLowBattThreshold by remember(lowBattThreshold) { mutableFloatStateOf(lowBattThreshold.toFloat()) }
                     EclipseMinimalCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -894,7 +898,7 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = "$lowBattThreshold%",
+                                text = "${draftLowBattThreshold.toInt()}%",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -907,9 +911,12 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Slider(
-                            value = lowBattThreshold.toFloat(),
+                            value = draftLowBattThreshold,
                             onValueChange = { newValue ->
-                                viewModel.setLowBatteryThreshold(newValue.toInt())
+                                draftLowBattThreshold = newValue
+                            },
+                            onValueChangeFinished = {
+                                viewModel.setLowBatteryThreshold(draftLowBattThreshold.toInt())
                             },
                             valueRange = 10f..40f,
                             steps = 5,
@@ -954,7 +961,6 @@ fun SettingsScreen(
                                     selected = onboardingState.fitReminderIntervalDays == days,
                                     onClick = { viewModel.setFitReminderIntervalDays(days) },
                                     showCheckWhenSelected = true,
-                                    modifier = Modifier.weight(1f),
                                     testTag = "fit_reminder_interval_$days"
                                 )
                             }
@@ -1126,6 +1132,36 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.navigateTo(AppScreen.ERROR_LOG)
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_error_log_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = null,
+                                    tint = if (openErrorLogCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (openErrorLogCount > 0) {
+                                        "${stringResource(R.string.error_log_hub_title)} ($openErrorLogCount Open)"
+                                    } else {
+                                        "${stringResource(R.string.error_log_hub_title)} (${errorLogs.size})"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = {

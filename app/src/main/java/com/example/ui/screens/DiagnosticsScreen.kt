@@ -113,6 +113,13 @@ fun DiagnosticsScreen(
     val listeningMode by viewModel.bluetoothRepository.currentListeningMode.collectAsState()
     val audioCodecInfo by viewModel.audioCodecInfo.collectAsState()
     val linkStabilityState by viewModel.linkStabilityState.collectAsState()
+    val errorLogs by viewModel.errorLogs.collectAsState()
+    val openErrorCount = remember(errorLogs) {
+        errorLogs.count { it.status == com.example.domain.ErrorLogStatus.OPEN }
+    }
+    val crashErrorCount = remember(errorLogs) {
+        errorLogs.count { it.severity == com.example.domain.ErrorLogSeverity.CRASH }
+    }
     val clipboardManager = LocalClipboardManager.current
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
@@ -247,6 +254,15 @@ fun DiagnosticsScreen(
                             connectionState = connectionState,
                             capabilities = capabilities
                         )
+                        ErrorLogHubCard(
+                            totalCount = errorLogs.size,
+                            openCount = openErrorCount,
+                            crashCount = crashErrorCount,
+                            onOpenErrorLog = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.navigateTo(AppScreen.ERROR_LOG)
+                            }
+                        )
                         DiagnosticsLogSection(
                             selectedFilter = selectedFilter,
                             onSelectFilter = { selectedFilter = it },
@@ -312,6 +328,17 @@ fun DiagnosticsScreen(
                         CapabilitiesClassificationCard(
                             connectionState = connectionState,
                             capabilities = capabilities
+                        )
+                    }
+                    item {
+                        ErrorLogHubCard(
+                            totalCount = errorLogs.size,
+                            openCount = openErrorCount,
+                            crashCount = crashErrorCount,
+                            onOpenErrorLog = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.navigateTo(AppScreen.ERROR_LOG)
+                            }
                         )
                     }
                     item {
@@ -890,6 +917,68 @@ private fun CapabilityRow(name: String, isSupported: Boolean, note: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun ErrorLogHubCard(
+    totalCount: Int,
+    openCount: Int,
+    crashCount: Int,
+    onOpenErrorLog: () -> Unit
+) {
+    EclipseMinimalCard(modifier = Modifier.testTag("diag_error_log_hub_card")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    imageVector = Icons.Default.BugReport,
+                    contentDescription = null,
+                    tint = if (openCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                EclipseSectionLabel(text = stringResource(R.string.error_log_hub_title).uppercase())
+            }
+            EclipseStatusPill(
+                text = if (openCount > 0) "$openCount Open" else "Healthy",
+                accentColor = if (openCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                mono = true
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.error_log_hub_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EclipseStatusPill(text = "Stored: $totalCount", mono = true)
+            if (crashCount > 0) {
+                EclipseStatusPill(
+                    text = "Crashes: $crashCount",
+                    accentColor = MaterialTheme.colorScheme.error,
+                    mono = true
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Button(
+            onClick = onOpenErrorLog,
+            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("diag_open_error_log_button")
+        ) {
+            Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.error_log_open_cta), style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

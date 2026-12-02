@@ -61,6 +61,7 @@ fun HearingCalibrationDialog(
     onPlayTone: (freqHz: Double, amplitude: Float) -> Unit,
     onStopTone: () -> Unit,
     onApplyCompensation: (testResults: Map<Int, Float>) -> Unit,
+    onUpdateToneAmplitude: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
@@ -226,7 +227,11 @@ fun HearingCalibrationDialog(
                     onValueChange = {
                         toneAmplitude = it
                         if (isPlayingTone) {
-                            onPlayTone(currentFrequency.toDouble(), it)
+                            if (onUpdateToneAmplitude != null) {
+                                onUpdateToneAmplitude(it)
+                            } else {
+                                onPlayTone(currentFrequency.toDouble(), it)
+                            }
                         }
                     },
                     valueRange = 0.02f..0.40f,

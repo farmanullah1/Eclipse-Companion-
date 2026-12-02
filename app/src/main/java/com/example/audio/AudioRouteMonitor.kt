@@ -21,10 +21,12 @@ class AudioRouteMonitor(context: Context) {
     private val _routeState = MutableStateFlow(AudioRouteInfo())
     val routeState: StateFlow<AudioRouteInfo> = _routeState.asStateFlow()
 
+    private var deviceCallback: AudioDeviceCallback? = null
+
     init {
         updateCurrentRoute()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioManager != null) {
-            audioManager.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                     updateCurrentRoute()
                 }
@@ -32,7 +34,20 @@ class AudioRouteMonitor(context: Context) {
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
                     updateCurrentRoute()
                 }
-            }, null)
+            }
+            deviceCallback = cb
+            audioManager.registerAudioDeviceCallback(cb, null)
+        }
+    }
+
+    fun release() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioManager != null) {
+            deviceCallback?.let { cb ->
+                try {
+                    audioManager.unregisterAudioDeviceCallback(cb)
+                } catch (_: Exception) {}
+            }
+            deviceCallback = null
         }
     }
 
