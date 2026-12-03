@@ -156,3 +156,124 @@ internal class OfflineJsonParser(private val input: String) {
         pos++
     }
 }
+
+internal object OfflineJsonWriter {
+    fun writeCompact(value: Any?): String {
+        val sb = StringBuilder()
+        appendValue(sb, value, depth = 0, indentSpaces = 0, pretty = false)
+        return sb.toString()
+    }
+
+    fun writePretty(value: Any?, indentSpaces: Int = 2): String {
+        val sb = StringBuilder()
+        appendValue(sb, value, depth = 0, indentSpaces = indentSpaces, pretty = true)
+        return sb.toString()
+    }
+
+    private fun appendValue(
+        sb: StringBuilder,
+        value: Any?,
+        depth: Int,
+        indentSpaces: Int,
+        pretty: Boolean
+    ) {
+        when (value) {
+            null -> sb.append("null")
+            is Boolean -> sb.append(value)
+            is Number -> {
+                val asDouble = value.toDouble()
+                if (asDouble.isNaN() || asDouble.isInfinite()) {
+                    sb.append("0")
+                } else {
+                    sb.append(value.toString())
+                }
+            }
+            is String -> appendQuotedString(sb, value)
+            is Map<*, *> -> {
+                if (value.isEmpty()) {
+                    sb.append("{}")
+                    return
+                }
+                val entries = value.entries.toList()
+                if (pretty) {
+                    sb.append("{\n")
+                    val childPad = " ".repeat((depth + 1) * indentSpaces)
+                    entries.forEachIndexed { idx, (k, v) ->
+                        sb.append(childPad)
+                        appendQuotedString(sb, k?.toString().orEmpty())
+                        sb.append(": ")
+                        appendValue(sb, v, depth + 1, indentSpaces, pretty = true)
+                        if (idx < entries.lastIndex) sb.append(',')
+                        sb.append('\n')
+                    }
+                    sb.append(" ".repeat(depth * indentSpaces)).append('}')
+                } else {
+                    sb.append('{')
+                    entries.forEachIndexed { idx, (k, v) ->
+                        appendQuotedString(sb, k?.toString().orEmpty())
+                        sb.append(':')
+                        appendValue(sb, v, depth + 1, indentSpaces, pretty = false)
+                        if (idx < entries.lastIndex) sb.append(',')
+                    }
+                    sb.append('}')
+                }
+            }
+            is Iterable<*> -> {
+                val list = value.toList()
+                if (list.isEmpty()) {
+                    sb.append("[]")
+                    return
+                }
+                if (pretty) {
+                    sb.append("[\n")
+                    val childPad = " ".repeat((depth + 1) * indentSpaces)
+                    list.forEachIndexed { idx, item ->
+                        sb.append(childPad)
+                        appendValue(sb, item, depth + 1, indentSpaces, pretty = true)
+                        if (idx < list.lastIndex) sb.append(',')
+                        sb.append('\n')
+                    }
+                    sb.append(" ".repeat(depth * indentSpaces)).append(']')
+                } else {
+                    sb.append('[')
+                    list.forEachIndexed { idx, item ->
+                        appendValue(sb, item, depth + 1, indentSpaces, pretty = false)
+                        if (idx < list.lastIndex) sb.append(',')
+                    }
+                    sb.append(']')
+                }
+            }
+            else -> appendQuotedString(sb, value.toString())
+        }
+    }
+
+    private fun appendQuotedString(sb: StringBuilder, raw: String) {
+        sb.append('"')
+        for (ch in raw) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) {
+                    sb.append(String.format(java.util.Locale.US, "\\u%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+        sb.append('"')
+    }
+}
+
+internal fun Map<*, *>.jsonObj(key: String): Map<*, *>? = this[key] as? Map<*, *>
+internal fun Map<*, *>.jsonList(key: String): List<*>? = this[key] as? List<*>
+internal fun Map<*, *>.jsonStr(key: String): String? = this[key] as? String
+internal fun Map<*, *>.jsonBool(key: String): Boolean? = this[key] as? Boolean
+internal fun Map<*, *>.jsonInt(key: String): Int? = (this[key] as? Number)?.toInt()
+internal fun Map<*, *>.jsonLong(key: String): Long? = (this[key] as? Number)?.toLong()
+internal fun Map<*, *>.jsonDouble(key: String): Double? = (this[key] as? Number)?.toDouble()
+

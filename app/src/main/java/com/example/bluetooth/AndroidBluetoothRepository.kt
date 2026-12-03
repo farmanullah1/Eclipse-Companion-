@@ -146,6 +146,7 @@ class AndroidBluetoothRepository(
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         }
         val receiver = object : BroadcastReceiver() {
@@ -172,6 +173,17 @@ class AndroidBluetoothRepository(
                         }
                         checkSystemAudioConnection()
                         queryActiveA2dpCodec()
+                    }
+                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                        val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
+                        logDiagnostic("A2DP profile connection state changed: $state")
+                        if (state == BluetoothProfile.STATE_DISCONNECTED &&
+                            !isUserInitiatedDisconnect &&
+                            _connectionState.value.phase == ConnectionPhase.READY
+                        ) {
+                            _linkDropoutsCount.update { it + 1 }
+                        }
+                        checkSystemAudioConnection()
                     }
                     AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
                         logDiagnostic("System audio route becoming noisy (earbud audio output disconnected)")

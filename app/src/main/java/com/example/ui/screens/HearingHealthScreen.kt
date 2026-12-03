@@ -79,7 +79,7 @@ fun HearingHealthScreen(
     val smartChargeGuard by viewModel.smartChargeGuardEnabled.collectAsState()
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
-    val dateFormat = SimpleDateFormat("MMM d", Locale.getDefault())
+    val dateFormat = androidx.compose.runtime.remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_hearing_health),

@@ -23,6 +23,7 @@ import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.sin
 
 enum class ToolMode(val durationSeconds: Int = 0, val amplitude: Float = 0f) {
@@ -785,7 +786,7 @@ class SoundToolsEngine(
                         break
                     }
 
-                    val freq = 50.0 * Math.pow(160.0, progress.toDouble())
+                    val freq = 50.0 * 160.0.pow(progress.toDouble())
                     val amp = ToolMode.FIT_TEST.amplitude * duckMultiplier
                     for (i in 0 until buffer.size step 2) {
                         val sample = sin(phase) * amp

@@ -167,7 +167,7 @@
 
 #### 4. Per-Earbud Saved Profile Memory
 - **Summary**: Persists and automatically restores acoustic configuration per normalized Bluetooth MAC address (or virtual ID).
-- **User Behavior**: Whenever the user changes listening mode, ANC tuning, EQ profile, colorway finish, or scene while connected, `DeviceProfileCoordinator` snapshots settings under `DeviceAcousticProfile`. Reconnecting to that earbud auto-hydrates its saved profile with a 60s manual override grace period so schedule rules don't immediately overwrite it.
+- **User Behavior**: Whenever the user changes listening mode, ANC tuning, EQ profile, Bass Boost, Virtualizer, Spatial Soundstage, colorway finish, or scene while connected, `DeviceProfileCoordinator` snapshots settings under `DeviceAcousticProfile`. Reconnecting to that earbud auto-hydrates its saved profile with a 60s manual override grace period so schedule rules don't immediately overwrite it.
 - **Files**: `viewmodel/DeviceProfileCoordinator.kt`, `domain/DeviceAndDoseModels.kt`, `data/LocalSettingsRepository.kt`, `viewmodel/MainViewModel.kt`.
 - **Dependencies**: DataStore `pref_device_profiles_json`.
 - **Edge Cases & Limitations**: Also displays remembered device badges/cards on Home; serialized in v2 backups.
@@ -182,8 +182,8 @@
 - **Status**: ✅ Working
 
 #### 6. Hearing Assist Engine & Foreground Service
-- **Summary**: Low-latency live microphone amplification from phone mic to earbuds with safety capping and soft-knee peak limiting.
-- **User Behavior**: Grants `RECORD_AUDIO` (and `POST_NOTIFICATIONS` on API 33+), adjusts Input Sensitivity, Output Level (starts at safe `0.15f`, hard-capped at `0.65f`), Speech Clarity (`Off`/`Mild`/`Moderate`), 120 Hz Rumble Reduction, and Peak Limiter, with a prominent Emergency Stop button and persistent foreground notification ("Stop Assist" action).
+- **Summary**: Low-latency live stereo microphone amplification from phone mic to earbuds with safety capping, L/R channel balance trim, optional 2–8 kHz EQ presence sync, and soft-knee peak limiting.
+- **User Behavior**: Grants `RECORD_AUDIO` (and `POST_NOTIFICATIONS` on API 33+), adjusts Input Sensitivity, Output Level (starts at safe `0.15f`, hard-capped at `0.65f`), Speech Clarity (`Off`/`Mild`/`Moderate`), 120 Hz Rumble Reduction, Peak Limiter, and optional `Sync EQ Clarity Curve (2–8 kHz)`, while automatically honoring the active stereo L/R `channelBalance` trim, with a prominent Emergency Stop button and persistent foreground notification ("Stop Assist" action).
 - **Files**: `audio/HearingAssistEngine.kt`, `audio/HearingAssistService.kt`, `audio/AudioProcessor.kt`, `audio/AudioSessionState.kt`, `ui/screens/HearingAssistScreen.kt`.
 - **Dependencies**: `AudioRecord`, `AudioTrack`, `AudioFocusRequest`, `AudioRouteMonitor`.
 - **Edge Cases & Limitations**: Displays a warning banner when routed to Phone Speaker to prevent acoustic feedback howl. Audio focus loss stops the engine and syncs `HearingAssistService` stop state back to `MainViewModel`. Zero audio is recorded to disk.
@@ -207,11 +207,11 @@
 
 #### 9. Ear-Tip Fit Test & Channel / Sweep / Latency
 - **Summary**: Acoustic diagnostic utilities for passive seal check, driver balance, frequency sweep, and wireless latency measurement.
-- **User Behavior**: Runs 5s Fit Test sweep (`EarTipFitTestScreen`, updates onboarding checklist & fit reminder timestamp), plays isolated Left/Right/Stereo/Out-of-Phase chimes, drags L/R channel balance trim (`-1.0f..1.0f`), sweeps 20 Hz–16 kHz across L/R/Both, and taps a reaction pad on pulse chimes to measure wireless+human tap latency (`last 6 samples`).
+- **User Behavior**: Runs 5s Fit Test sweep (`EarTipFitTestScreen`, updates onboarding checklist & fit reminder timestamp), toggles between `ANC On` and `Off (Passive Seal)` when connected to compare passive isolation, confirms perceived acoustic seal using interactive observation chips (`Both Sealed`, `Left Leaky`, `Right Leaky`, `Both Loose`), plays isolated Left/Right/Stereo/Out-of-Phase chimes, drags L/R channel balance trim (`-1.0f..1.0f`), sweeps 20 Hz–16 kHz across L/R/Both, and taps a reaction pad on pulse chimes to measure wireless+human tap latency (`last 6 samples`).
 - **Files**: `ui/screens/EarTipFitTestScreen.kt`, `ui/screens/ChannelLatencyScreen.kt`, `audio/SoundToolsEngine.kt`, `domain/EarbudCareAndRuntime.kt`.
 - **Dependencies**: `AudioTrack`, `SettingsRepository`.
-- **Edge Cases & Limitations**: Because earbuds do not expose an internal in-ear feedback mic over standard GATT, Fit Test plays a real seal-check sweep and evaluates completion locally (`startFitTestSweep` reports `(true, true)` after full sweep) rather than measuring real ear-canal SPL attenuation. Latency tester measures combined audio pipeline + human reaction time (`10..1200 ms`).
-- **Status**: ✅ Working (Fit Test seal detection is sweep-assisted subjective/completion-based; see Section 9)
+- **Edge Cases & Limitations**: Because earbuds do not expose an internal in-ear feedback mic over standard GATT, Fit Test plays a real seal-check sweep and pairs automatic completion with interactive subjective seal confirmation (`MainViewModel.reportFitTestObservation`) rather than measuring real ear-canal SPL attenuation. Latency tester measures combined audio pipeline + human reaction time (`10..1200 ms`).
+- **Status**: ✅ Working (Fit Test pairs sweep playback with interactive user seal confirmation; see Section 9)
 
 #### 10. Find My Earbuds Radar
 - **Summary**: Locates misplaced earbuds via a safety-capped locator chirp and live BLE RSSI proximity radar.
@@ -240,9 +240,9 @@
 #### 13. Battery Health, Runtime Estimator & Smart Charge Guard
 - **Summary**: Displays independent L/R/Case battery levels, remaining playtime estimate, cycle wear retention, and 80% unplug alerts.
 - **User Behavior**: Views L/R/Case pills on Home (unavailable shown as `--`), estimated remaining hours (`BatteryRuntimeEstimator`), cycle wear score (`BatteryHealthCalculator`), L/R wear imbalance warning (`>= 15%` delta), and receives a notification once per session when Smart Charge Guard (`>= 80%`) triggers.
-- **Files**: `domain/BatteryState.kt`, `domain/EarbudCareAndRuntime.kt`, `ui/components/BatteryIndicators.kt`, `ui/screens/HearingHealthScreen.kt`, `ui/screens/HomeScreen.kt`.
-- **Dependencies**: BLE SIG Battery Service `0x180F` / `0x2A19` or Virtual Demo values, DataStore `pref_charge_cycles`.
-- **Edge Cases & Limitations**: Charge cycles are manually incremented (`Log +1 Cycle`) rather than automatically detected from hardware battery telemetry. Case battery reports only when an earbud sits inside the open charging case.
+- **Files**: `domain/BatteryState.kt`, `domain/EarbudCareAndRuntime.kt` (`BatteryHealthCalculator`, `ChargeCycleTracker`), `ui/components/BatteryIndicators.kt`, `ui/screens/HearingHealthScreen.kt`, `ui/screens/HomeScreen.kt`.
+- **Dependencies**: BLE SIG Battery Service `0x180F` / `0x2A19` or Virtual Demo values, DataStore `pref_charge_cycles` & `pref_pending_charge_pct`.
+- **Edge Cases & Limitations**: Positive battery telemetry deltas observed while connected to physical hardware accumulate toward automatic full-cycle increments (`ChargeCycleTracker`), alongside the manual `Log +1 Cycle` option. Case battery reports only when an earbud sits inside the open charging case.
 - **Status**: ✅ Working
 
 #### 14. Touch Gesture Customization
@@ -256,10 +256,10 @@
 #### 15. Spatial Soundstage, Bass Boost & Virtualizer
 - **Summary**: Controls for 3D Spatial Soundstage (`Studio Booth`, `Live Club`, `Concert Hall`, Room Size/Width/Warmth sliders) plus Bass Boost and Spatial Virtualizer toggles/levels in Equalizer.
 - **User Behavior**: Toggles spatial mode, selects room presets, and drags parameter sliders on `SpatialAudioScreen` or enhancement switches on `EqualizerScreen`.
-- **Files**: `ui/screens/SpatialAudioScreen.kt`, `ui/screens/EqualizerScreen.kt`, `domain/SmartAudioScene.kt`, `viewmodel/MainViewModel.kt`.
-- **Dependencies**: In-memory `MainViewModel` state (`_spatialAudioEnabled`, `_bassBoostEnabled`, `_virtualizerEnabled`).
-- **Edge Cases & Limitations**: Parameters are **not persisted across app restarts** (except when triggered via scene/backup) and are **not wired to Android `BassBoost`/`Virtualizer` `AudioEffect` or BLE GATT spatial commands**.
-- **Status**: ⚠️ Partial (UI & state management work; DSP/hardware effect binding & standalone persistence missing)
+- **Files**: `ui/screens/SpatialAudioScreen.kt`, `ui/screens/EqualizerScreen.kt`, `domain/SmartAudioScene.kt`, `viewmodel/MainViewModel.kt`, `data/LocalSettingsRepository.kt`, `domain/EcosystemEnhancements.kt`.
+- **Dependencies**: DataStore preferences (`pref_bass_boost_*`, `pref_virtualizer_*`, `pref_spatial_*`), `FullBackupPayload`, and `MainViewModel` state (`_spatialAudioEnabled`, `_bassBoostEnabled`, `_virtualizerEnabled`).
+- **Edge Cases & Limitations**: Parameters are persisted across app restarts in DataStore and included in v2 JSON backups, but are **not yet wired to Android `BassBoost`/`Virtualizer` `AudioEffect` sessions or hardware BLE GATT spatial opcodes**.
+- **Status**: ⚠️ Partial (UI, state management, DataStore persistence & v2 backup work; system DSP/hardware effect binding pending)
 
 #### 16. Gaming Mode & Earbud Rename
 - **Summary**: Low-latency gaming toggle and custom earbud display name editor.
@@ -287,7 +287,7 @@
 
 #### 19. Theme Customization, Full Backup (v2) & Offline Manual
 - **Summary**: Deep visual customization, accessibility toggles, v2 JSON backup/restore, and searchable offline documentation.
-- **User Behavior**: Chooses palette (`Obsidian Eclipse`, `Cyberpunk Neon`, `Studio Gold`), Appearance (`System`/`Light`/`Dark`), AMOLED `#000000`, Material You (Android 12+), Dark Schedule hours, High-Contrast borders, Font Scale (`Standard`/`Comfortable`), Hardware Finish (`Auto`/`Pearl White`/`Obsidian Black`), Fit Reminder interval, and exports/imports `.json` full backups or browses `Help`/`Tips`/`Products`.
+- **User Behavior**: Chooses palette (`Obsidian Eclipse`, `Cyberpunk Neon`, `Studio Gold`), Appearance (`System`/`Light`/`Dark`), AMOLED `#000000`, Material You (Android 12+), Dark Schedule hours, High-Contrast borders, Font Scale (`Standard`/`Comfortable`), Hardware Finish (`Auto`/`Pearl White`/`Obsidian Black`), Fit Reminder interval, Auto-Reconnect on Launch toggle, and exports/imports `.json` full backups asynchronously or browses `Help`/`Tips`/`Products`.
 - **Files**: `ui/screens/SettingsScreen.kt`, `ui/screens/HelpScreen.kt`, `ui/screens/TipsScreen.kt`, `ui/screens/ProductsScreen.kt`, `ui/theme/Theme.kt`, `domain/EcosystemEnhancements.kt` (`FullBackupCodec`).
 - **Dependencies**: `LocalSettingsRepository`, `LocalClipboardManager`.
 - **Edge Cases & Limitations**: Material You toggle displays an unsupported notice below Android 12 (`API 31`).
@@ -386,21 +386,21 @@
 | `ConnectionState` / `ConnectionPhase` | `bluetooth/ScanResult.kt`, `domain/ListeningMode.kt` | `phase: ConnectionPhase` (`DISCONNECTED`..`READY`..`ERROR`), `deviceId`, `deviceName`, `isAudioConnected`, `message`, `lastConnectedTimeMillis` |
 | `EqProfile` / `EqBand` | `domain/EqProfile.kt` | `id: String`, `name: String`, `category: EqPresetCategory`, `bands: List<EqBand>` (`centerHz: Int`, `gainDb: Float` clamped `-12f..12f`), `createdAtEpochMillis: Long`, `isUserEditable: Boolean` |
 | `DeviceTouchSettings` / `EarbudTouchConfig` | `domain/TouchMapping.kt` | `leftConfig: EarbudTouchConfig`, `rightConfig: EarbudTouchConfig` (`oneTap`, `twoTap`, `threeTap`, `tapAndHold`: `TouchAction`), `isAppliedToEarbuds: Boolean`, `lastAppliedTimestamp: Long?` |
-| `DeviceAcousticProfile` | `domain/DeviceAndDoseModels.kt` | `normalizedAddress: String`, `deviceName: String`, `listeningMode: ListeningMode`, `ancStrengthPercent: Int`, `windNoiseReduction: Boolean`, `eqProfileId: String`, `earbudFinish: EarbudFinish`, `updatedAtEpochMs: Long` |
+| `DeviceAcousticProfile` | `domain/DeviceAndDoseModels.kt` | `normalizedAddress: String`, `deviceName: String`, `listeningMode: ListeningMode`, `ancStrengthPercent: Int`, `windNoiseReduction: Boolean`, `eqProfileId: String`, `earbudFinish: EarbudFinish`, Bass Boost/Virtualizer/Spatial parameters, `updatedAtEpochMs: Long` |
 | `DailyDoseLedger` | `domain/DeviceAndDoseModels.kt` | `epochDay: Long`, `accumulatedDosePercent: Float`, `listeningSeconds: Int`, `peakEstimatedDba: Int`, `lastUpdatedEpochMs: Long` |
 | `VolumeHealthSnapshot` | `domain/EarbudCareAndRuntime.kt` | `volumePercent: Int`, `estimatedDba: Int`, `zone: VolumeExposureZone`, `dailyDosePercent: Int`, `safeLimitEnabled: Boolean`, `guidance: String` |
 | `ProfileAutomationRule` | `domain/EcosystemEnhancements.kt` | `id`, `name`, `description`, `triggerType: AutomationTriggerType` (`SCHEDULE`, `VOICE_CALL`, `MEDIA_PLAYBACK`), `startHour`, `endHour`, `targetScene`, `targetMode`, `targetEqId`, `ancStrengthPercent`, `enabled` |
 | `OnboardingChecklistState` | `domain/EcosystemEnhancements.kt` | `completedStepIds: Set<String>`, `isCollapsed`, `isDismissed`, `fitReminderIntervalDays: Int`, `lastFitTestEpochMs: Long?` |
-| `FullBackupPayload` | `domain/EcosystemEnhancements.kt` | Schema `"eclipse_companion_backup"` v2 (backward compatible with v1 EQ JSON array): appearance, audio, custom EQ, touch, automation rules, onboarding, device profiles |
+| `FullBackupPayload` | `domain/EcosystemEnhancements.kt` | Schema `"eclipse_companion_backup"` v2 (pure-Kotlin `OfflineJsonParser`/`OfflineJsonWriter`, backward compatible with v1 EQ JSON array): appearance, audio, Bass Boost/Virtualizer/Spatial parameters, custom EQ, touch, automation rules, onboarding, device profiles |
 | `AudioCodecInfo` & `LinkStabilityState` | `domain/EcosystemEnhancements.kt` | Codec (`codecName`, `sampleRateHz`, `bitsPerSample`, `channelMode`, `isHardwareReported`, `isDemo`); Link (`guardEnabled`, `status`, `dropoutCount`, `recoveryCount`, `summary`) |
 | `SignalQualityState` | `domain/EarbudCareAndRuntime.kt` | `band: SignalQualityBand` (`EXCELLENT` >= -58, `GOOD` >= -70, `FAIR` >= -82, `WEAK`, `DEMO`, `UNAVAILABLE`), `rssiDbm: Int?`, `summary: String` |
-| `HearingAssistSettings` | `audio/AudioSessionState.kt` | `inputGain: Float`, `outputGain: Float` (`0.05f..0.65f`), `speechClarity: SpeechClarity`, `rumbleReduction: RumbleReduction`, `limiterEnabled: Boolean` |
-| `AppError` (UI vs Core) | `domain/AppError.kt` & `core/AppError.kt` | UI `domain.AppError`: `id`, `title`, `message`, `severity`, `recoveryLabel`, `recoveryAction: RecoveryActionType`, `scope: ErrorScope`. (`core/AppError.kt` is an unused sealed class hierarchy) |
+| `HearingAssistSettings` | `audio/AudioSessionState.kt` | `inputGain: Float`, `outputGain: Float` (`0.05f..0.65f`), `speechClarity: SpeechClarity`, `rumbleReduction: RumbleReduction`, `limiterEnabled: Boolean`, `channelBalance: Float`, `presenceBoostDb: Float` |
+| `AppError` | `domain/AppError.kt` | `id`, `title`, `message`, `severity`, `recoveryLabel`, `recoveryAction: RecoveryActionType`, `scope: ErrorScope` |
 | `ErrorLogEntry` | `domain/ErrorLogModels.kt` | `id`, `timestampEpochMs`, `appVersion`, `deviceModel`, `osVersion`, `severity: ErrorLogSeverity`, `cause: ErrorLogCause`, `status: ErrorLogStatus`, `title`, `message`, `stackTrace`, `contextSummary`, `contextAttributes`, `reproductionSteps`, `isUncaughtCrash` |
 
 ### Storage & Preferences
 
-- **Jetpack DataStore (`eclipse_companion_prefs` in `data/LocalSettingsRepository.kt`)**: Stores all 38 preference keys (theme, appearance, AMOLED, dynamic color, finish, dark schedule, high contrast, font scale, onboarding checklist, automation rules JSON, link guard, channel balance, care timestamps JSON, active scene, low battery threshold, last device, active EQ ID, custom EQ JSON, touch settings JSON, gaming mode, ANC strength, wind reduction, charge cycles, charge guard, sleep fade, call voice preset, per-device profiles JSON, daily dose ledger JSON).
+- **Jetpack DataStore (`eclipse_companion_prefs` in `data/LocalSettingsRepository.kt`)**: Stores all 48 preference keys (theme, appearance, AMOLED, dynamic color, finish, dark schedule, high contrast, font scale, onboarding checklist, automation rules JSON, link guard, channel balance, care timestamps JSON, active scene, low battery threshold, last device, active EQ ID, custom EQ JSON, touch settings JSON, gaming mode, ANC strength, wind reduction, charge cycles, pending charge percent, charge guard, sleep fade, call voice preset, per-device profiles JSON, daily dose ledger JSON, Bass Boost enabled/level, Virtualizer enabled/level, Spatial Soundstage enabled/room size/width/warmth, Auto-Reconnect on Launch, Hearing Assist EQ Sync).
 - **Atomic Internal Error Log File (`filesDir/eclipse_error_logs_v1.json` in `data/ErrorLogRepository.kt`)**: Stores up to 200 redacted `ErrorLogEntry` records offline via pure-Kotlin JSON encoding (`ErrorLogCodec`) with synchronous crash persistence and temp-file atomic swap; `BreadcrumbTracker` keeps the last 15 navigation/action steps strictly in memory until an error/crash occurs.
 - **SharedPreferences (`eclipse_widget_prefs` in `sync/CompanionSyncBridge.kt`)**: Mirrors snapshot state (`isConnected`, battery percentages, active mode, active scene, EQ name, codec, signal label, `pending_surface_sync`) for `EclipseAppWidgetProvider` and `EclipseTileService`.
 - **Backup**: `allowBackup="false"` in `AndroidManifest.xml`; user portability is handled via explicit v2 JSON export/import and SAF error report export.
@@ -492,13 +492,12 @@ bash scripts/verify_offline_dependencies.sh
    - `applyTouchSettings()` (`L1183–1186`) only logs and returns `Confirmed`—it never transmits touch mappings over BLE GATT.
    - `setGamingMode()` (`L1188–1197`) validates connection state and logs without writing a GATT packet.
    - `setDeviceName()` (`L1199–1206`) updates `_connectionState.deviceName` in memory without sending a rename command to the earbuds or persisting the rename across disconnects unless triggered via `DeviceProfileCoordinator`.
-2. **Spatial Audio / Bass Boost / Virtualizer Are State-Only (`MainViewModel.kt`, `EqualizerScreen.kt`, `SpatialAudioScreen.kt`)**:
-   - `_bassBoostEnabled`, `_bassBoostLevel`, `_virtualizerEnabled`, `_virtualizerLevel`, and `_spatialAudioEnabled` / room parameters are not hooked up to Android `android.media.audiofx.BassBoost` / `Virtualizer` / `Equalizer` or hardware GATT opcodes, nor are standalone Bass Boost / Virtualizer / Spatial settings persisted in DataStore across app restarts.
+2. **Spatial Audio / Bass Boost / Virtualizer Have No Active System DSP Binding (`MainViewModel.kt`, `EqualizerScreen.kt`, `SpatialAudioScreen.kt`)**:
+   - Spatial Audio room parameters, Bass Boost, and Virtualizer are persisted in DataStore and v2 backups, but are not yet hooked up to Android `android.media.audiofx.BassBoost` / `Virtualizer` / `Equalizer` sessions or hardware BLE GATT opcodes.
 3. **Platform Metadata & Unused Template Plugins**:
    - `metadata.json` retains `"MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"` from the AI Studio platform template (required by platform metadata rules), and `build.gradle.kts` applies `secrets` and `google-services` plugins even though the app is strictly offline.
-4. **Subjective Fit Test & Manual Charge Cycles**:
-   - `SoundToolsEngine.startFitTestSweep` runs a 5s sweep and always completes with `onFinished(true, true)` (`SoundToolsEngine.kt`), acting as a guided seal-check audio sweep rather than objective in-ear microphone acoustic measurement.
-   - Charge cycles in `HearingHealthScreen` are incremented manually via `+1 Cycle` rather than inferred from battery telemetry deltas.
+4. **Subjective Fit Test Confirmation**:
+   - `SoundToolsEngine.startFitTestSweep` runs a 5s guided seal-check audio sweep and `EarTipFitTestScreen` captures subjective seal confirmation via user observation chips (`reportFitTestObservation`) rather than objective in-ear microphone SPL measurement.
 5. **Large File Tech Debt**:
    - `MainViewModel.kt`, `EqualizerScreen.kt`, `HomeScreen.kt`, `AndroidBluetoothRepository.kt`, and `LocalSettingsRepository.kt` are monolithic and benefit from modularization.
    - In `AndroidBluetoothRepository.kt`, `connectVirtualDevice()` populates `ProtocolCapabilities` with `meditationControl = true` and `factoryReset = true`, whereas `ProtocolCapabilities.OFFICIAL_ECLIPSE_DETECTED` sets both `false`, and no factory-reset action exists in UI.
@@ -510,31 +509,21 @@ bash scripts/verify_offline_dependencies.sh
 ### 🚀 New Feature Ideas
 1. **Real Android `AudioEffect` Session Binding for EQ, Bass Boost & Virtualizer**: Attach Android `android.media.audiofx.Equalizer`, `BassBoost`, and `LoudnessEnhancer` (using `AudioManager` / `AudioPlaybackConfiguration` or global session where OEM permits) so EQ sliders and Bass Boost actively shape phone media audio even on earbuds without hardware DSP GATT support.
 2. **Real BLE GATT Framing for Touch Mapping, Gaming Mode & Rename**: Capture/verify JieLi RCSP opcodes for key-mapping (`0x07` sub-opcodes) and device alias write, and implement real `queue.execute` writes in `AndroidBluetoothRepository.applyTouchSettings`, `setGamingMode`, and `setDeviceName` with fallback notices on unsupported firmware.
-3. **Automatic Charge-Cycle Estimation**: Track cumulative positive battery charge deltas (`%` gained while connected in case) in `LocalSettingsRepository` to increment estimated Li-ion charge cycles automatically instead of relying solely on the manual `+1 Cycle` button.
-4. **A2DP / Audio Playback Auto-Calibration Check on Connect**: When an earbud connects and plays media, display an inline codec & latency quick badge on Home with 1-tap `Channel & Latency` verification.
-5. **Custom Automation Rule Creator & Editor**: Allow users to add, edit, and delete custom `ProfileAutomationRule` schedules (days of week, start/end hours, target scene) inside `SoundSettingsScreen` instead of only toggling the 4 built-in rules.
+3. **A2DP / Audio Playback Auto-Calibration Check on Connect**: When an earbud connects and plays media, display an inline codec & latency quick badge on Home with 1-tap `Channel & Latency` verification.
+4. **Custom Automation Rule Creator & Editor**: Allow users to add, edit, and delete custom `ProfileAutomationRule` schedules (days of week, start/end hours, target scene) inside `SoundSettingsScreen` instead of only toggling the 4 built-in rules.
 
 ### ✨ Existing-Feature Enhancements
-6. **Persist Spatial Audio, Bass Boost & Virtualizer Preferences**: Add DataStore keys in `LocalSettingsRepository` and fields in `DeviceAcousticProfile` / `FullBackupPayload` so Bass Boost, Virtualizer, and Spatial Audio sliders survive app restarts.
-7. **Interactive Fit Test Subjective Prompts**: Upgrade `EarTipFitTestScreen` from unconditional `(true, true)` completion to asking the user whether bass resonance sounded sealed or leaky (or comparing ANC On vs Off tone leakage) before recording pass/fail per ear.
-8. **Soundscapes Mixing & Custom Sound Combinations**: Allow layering `Gentle Rain` + `Zen Bell` or adjusting independent noise warmth in `SoundToolsEngine` + `RelaxationScreen`.
-9. **Hearing Assist Multi-Band EQ / Balance Integration**: Pass the user's saved `HearingCalibrationDialog` threshold curve or `channelBalance` trim directly into `AudioProcessor.processBuffer` for personalized hearing assistance.
+5. **Soundscapes Mixing & Custom Sound Combinations**: Allow layering `Gentle Rain` + `Zen Bell` or adjusting independent noise warmth in `SoundToolsEngine` + `RelaxationScreen`.
 
 ### 🎨 UI Polish Opportunities
-10. **Decompose Large Screen Files**: Extract `EqualizerScreen.kt` (1,663 lines) and `HomeScreen.kt` (1,442 lines) into focused sub-composables (e.g., `EqMixerSection`, `EqPresetBrowser`, `EqEnhancementsCard`) to improve preview speed and readability.
-11. **Live Waveform / Spectrum Reactivity in Equalizer & Relaxation**: Feed real output amplitude envelopes from `SoundToolsEngine` (or `AudioProcessor.lastNormalizedLevel` in Hearing Assist) into the Equalizer/Soundscape visualizers instead of synthetic idle animation.
+6. **Decompose Large Screen Files**: Extract `EqualizerScreen.kt` and `HomeScreen.kt` into focused sub-composables (e.g., `EqMixerSection`, `EqPresetBrowser`, `EqEnhancementsCard`) to improve preview speed and readability.
+7. **Live Waveform / Spectrum Reactivity in Equalizer & Relaxation**: Feed real output amplitude envelopes from `SoundToolsEngine` (or `AudioProcessor.lastNormalizedLevel` in Hearing Assist) into the Equalizer/Soundscape visualizers instead of synthetic idle animation.
 
 ### 🧭 UX Flow Improvements
-12. **Auto-Reconnect Last Known Earbud on Launch**: Offer an optional toggle in `SettingsScreen` to automatically attempt GATT reconnect to `lastConnectedDeviceAddress` on app open if Bluetooth is enabled and the device is bonded nearby.
-13. **Onboarding Checklist Contextual Deep Links & Skip-to-Ready**: Allow users to dismiss individual checklist steps without hiding the entire card, and show completion badges on Home tool tiles.
-
-### 🐛 Likely Bug Fixes
-14. **Migrate `FullBackupCodec` / `LocalSettingsRepository` `org.json` Calls to `OfflineJsonParser`**: Extend `OfflineJsonParser` to replace remaining `org.json` usage in `FullBackupCodec` and `EqStudioCoordinator` so backup validation is also 100% pure-Kotlin testable without Android framework stubs.
-15. **Add Direct Intent Support for `AndroidBluetoothRepository` A2DP Profile Disconnect**: Complement `AudioRouteMonitor` route-change auto-pause with an explicit `BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED` receiver if background headset drops occur faster than `AudioDeviceCallback` on older OEMs.
+8. **Onboarding Checklist Contextual Deep Links & Skip-to-Ready**: Allow users to dismiss individual checklist steps without hiding the entire card, and show completion badges on Home tool tiles.
 
 ### ⚡ Performance & Code-Quality Wins
-17. **Split `MainViewModel.kt` & `LocalSettingsRepository.kt`**: Move remaining inline feature logic (Spatial, Fit Test, Latency, Care Tasks, Touch Draft) into dedicated coordinators (`TouchAndCareCoordinator`, `DiagnosticsToolsCoordinator`) and split `LocalSettingsRepository` DataStore mappers from `FullBackupCodec` calls.
-18. **Replace Java `Math.pow` / `SimpleDateFormat` in Hot Paths & Composables**: Use Kotlin `pow`, `remember { SimpleDateFormat(...) }` in `HearingHealthScreen.kt`, and `kotlinx.coroutines.Dispatchers.Default` for heavy JSON backup exports.
+9. **Split `MainViewModel.kt` & `LocalSettingsRepository.kt`**: Move remaining inline feature logic (Spatial, Fit Test, Latency, Care Tasks, Touch Draft) into dedicated coordinators (`TouchAndCareCoordinator`, `DiagnosticsToolsCoordinator`) and split `LocalSettingsRepository` DataStore mappers from backup/export helpers.
 
 ---
 

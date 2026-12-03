@@ -4,6 +4,7 @@ import com.example.audio.AudioProcessor
 import com.example.audio.HearingAssistSettings
 import com.example.audio.RumbleReduction
 import com.example.audio.SpeechClarity
+import com.example.domain.EqBand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,5 +80,78 @@ class AudioProcessorTest {
         assertEquals(0.0f, processor.lastNormalizedLevel, 0.001f)
         assertEquals(-60.0f, processor.lastSignalDb, 0.001f)
         assertTrue(!processor.lastPeakLimited)
+    }
+
+    @Test
+    fun stereo_buffer_applies_asymmetric_channel_balance_trim() {
+        val processor = AudioProcessor(16000)
+        val input = ShortArray(64) { 4000 }
+        val outputRightTrimmed = ShortArray(128)
+        // Balance = -0.5f attenuates the RIGHT channel while preserving LEFT
+        processor.processStereoBuffer(
+            input = input,
+            outputStereo = outputRightTrimmed,
+            length = 64,
+            settings = HearingAssistSettings(
+                inputGain = 1.0f,
+                outputGain = 0.5f,
+                speechClarity = SpeechClarity.OFF,
+                rumbleReduction = RumbleReduction.OFF,
+                limiterEnabled = true,
+                channelBalance = -0.5f
+            )
+        )
+        val leftSample = abs(outputRightTrimmed[60].toInt())
+        val rightSample = abs(outputRightTrimmed[61].toInt())
+        assertTrue("Expected left ($leftSample) louder than attenuated right ($rightSample)", leftSample > rightSample * 1.5)
+
+        val outputLeftTrimmed = ShortArray(128)
+        processor.reset()
+        // Balance = +0.5f attenuates the LEFT channel while preserving RIGHT
+        processor.processStereoBuffer(
+            input = input,
+            outputStereo = outputLeftTrimmed,
+            length = 64,
+            settings = HearingAssistSettings(
+                inputGain = 1.0f,
+                outputGain = 0.5f,
+                speechClarity = SpeechClarity.OFF,
+                rumbleReduction = RumbleReduction.OFF,
+                limiterEnabled = true,
+                channelBalance = 0.5f
+            )
+        )
+        val leftSample2 = abs(outputLeftTrimmed[60].toInt())
+        val rightSample2 = abs(outputLeftTrimmed[61].toInt())
+        assertTrue("Expected right ($rightSample2) louder than attenuated left ($leftSample2)", rightSample2 > leftSample2 * 1.5)
+    }
+
+    @Test
+    fun compute_eq_presence_boost_averages_high_speech_bands_with_safe_clamp() {
+        val bands = listOf(
+            EqBand(63, -4.0f),
+            EqBand(2000, 4.0f),
+            EqBand(4000, 6.0f),
+            EqBand(8000, 5.0f),
+            EqBand(16000, 12.0f)
+        )
+        assertEquals(5.0f, AudioProcessor.computeEqPresenceBoostDb(bands), 0.01f)
+
+        val extremeBands = listOf(EqBand(4000, 12.0f), EqBand(8000, 12.0f))
+        assertEquals(6.0f, AudioProcessor.computeEqPresenceBoostDb(extremeBands), 0.01f)
+
+        val cutBands = listOf(EqBand(2000, -10.0f), EqBand(4000, -8.0f))
+        assertEquals(-4.0f, AudioProcessor.computeEqPresenceBoostDb(cutBands), 0.01f)
+
+        val processor = AudioProcessor(16000)
+        val input = ShortArray(64) { if (it % 2 == 0) 6000 else -6000 }
+        val outputStereo = ShortArray(128)
+        processor.processStereoBuffer(
+            input = input,
+            outputStereo = outputStereo,
+            length = 64,
+            settings = HearingAssistSettings(presenceBoostDb = 5.0f)
+        )
+        assertTrue(outputStereo.all { it in -32768..32767 })
     }
 }

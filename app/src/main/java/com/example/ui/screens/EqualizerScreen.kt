@@ -190,8 +190,8 @@ fun EqualizerScreen(
         onExportPresets = {
             viewModel.exportCustomProfilesJson()
         },
-        onImportPresets = { json ->
-            viewModel.importCustomProfilesJson(json)
+        onImportPresets = { json, onResult ->
+            viewModel.importCustomProfilesJson(json, onResult)
         },
         onOpenHearingWizard = {
             showHearingWizard = true
@@ -242,7 +242,7 @@ fun EqualizerScreenContent(
     onRenameProfile: ((profileId: String, newName: String) -> Unit)? = null,
     onDeleteProfile: ((profileId: String) -> Unit)? = null,
     onExportPresets: (() -> String)? = null,
-    onImportPresets: ((String) -> Boolean)? = null,
+    onImportPresets: ((String, (Boolean) -> Unit) -> Unit)? = null,
     onOpenHearingWizard: (() -> Unit)? = null,
     quickSwitchBar: (@Composable () -> Unit)? = null,
     onBack: (() -> Unit)? = null,
@@ -935,12 +935,13 @@ fun EqualizerScreenContent(
                         if (trimmed.isEmpty()) {
                             localImportError = "Paste a JSON array of EQ presets first."
                         } else {
-                            val success = onImportPresets(trimmed)
-                            if (success) {
-                                localImportError = null
-                                showImportDialog = false
-                            } else if (eqImportError == null) {
-                                localImportError = "Invalid EQ preset JSON format."
+                            onImportPresets(trimmed) { success ->
+                                if (success) {
+                                    localImportError = null
+                                    showImportDialog = false
+                                } else if (eqImportError == null) {
+                                    localImportError = "Invalid EQ preset JSON format."
+                                }
                             }
                         }
                     },

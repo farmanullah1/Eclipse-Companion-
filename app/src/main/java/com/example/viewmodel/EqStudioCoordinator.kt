@@ -7,8 +7,10 @@ import com.example.domain.EqPresetCategory
 import com.example.domain.EqProfile
 import com.example.domain.FullBackupCodec
 import com.example.domain.FullBackupPayload
+import com.example.domain.OfflineJsonWriter
 import com.example.domain.OnboardingStep
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates 10-band EQ profile selection, band tuning, A/B bypass,
@@ -219,67 +222,77 @@ class EqStudioCoordinator(
     }
 
     suspend fun exportFullBackupJson(): String {
-        return FullBackupCodec.encode(settingsRepository.exportFullBackupSnapshot())
+        val snapshot = settingsRepository.exportFullBackupSnapshot()
+        return withContext(Dispatchers.Default) {
+            FullBackupCodec.encode(snapshot)
+        }
     }
 
-    fun importFullBackupJson(rawJson: String, onSuccess: (FullBackupPayload) -> Unit = {}): Boolean {
-        val decoded = FullBackupCodec.decode(rawJson)
-        if (decoded.isFailure) {
-            val errMsg = decoded.exceptionOrNull()?.message ?: "Invalid backup JSON format"
-            _eqImportError.value = errMsg
-            onNotify(errMsg, true)
-            return false
-        }
-        val payload = decoded.getOrThrow()
-        _eqImportError.value = null
+    fun importFullBackupJson(
+        rawJson: String,
+        onSuccess: (FullBackupPayload) -> Unit = {},
+        onResult: (Boolean) -> Unit = {}
+    ) {
         scope.launch {
+            val decoded = withContext(Dispatchers.Default) {
+                FullBackupCodec.decode(rawJson)
+            }
+            if (decoded.isFailure) {
+                val errMsg = decoded.exceptionOrNull()?.message ?: "Invalid backup JSON format"
+                _eqImportError.value = errMsg
+                onNotify(errMsg, true)
+                onResult(false)
+                return@launch
+            }
+            val payload = decoded.getOrThrow()
+            _eqImportError.value = null
             settingsRepository.applyFullBackup(payload)
             val summary = payload.sectionSummary().joinToString(", ").ifEmpty { "Settings" }
             onNotify("Restored backup: $summary", false)
             onSuccess(payload)
+            onResult(true)
         }
-        return true
     }
 
     fun exportCustomProfilesJson(): String {
         val customOnly = savedEqProfiles.value.filter { it.category == EqPresetCategory.CUSTOM }
-        val array = org.json.JSONArray()
-        for (p in customOnly) {
-            val obj = org.json.JSONObject().apply {
-                put("version", 1)
-                put("name", p.name)
-                val bandsArray = org.json.JSONArray()
-                p.bands.forEach { b ->
-                    bandsArray.put(org.json.JSONObject().apply {
-                        put("hz", b.centerHz)
-                        put("gain", b.gainDb.toDouble())
-                    })
+        val list = customOnly.map { p ->
+            linkedMapOf<String, Any?>(
+                "version" to 1,
+                "name" to p.name,
+                "bands" to p.bands.map { b ->
+                    linkedMapOf<String, Any?>(
+                        "hz" to b.centerHz,
+                        "gain" to b.gainDb.toDouble()
+                    )
                 }
-                put("bands", bandsArray)
-            }
-            array.put(obj)
+            )
         }
-        return array.toString(2)
+        return OfflineJsonWriter.writePretty(list)
     }
 
-    fun importCustomProfilesJson(jsonStr: String): Boolean {
+    fun importCustomProfilesJson(jsonStr: String, onResult: (Boolean) -> Unit = {}) {
         val trimmed = jsonStr.trim()
         if (trimmed.startsWith("{")) {
-            return importFullBackupJson(trimmed)
+            importFullBackupJson(trimmed, onResult = onResult)
+            return
         }
-        val parsedResult = MainViewModel.parseAndValidateEqJson(jsonStr)
-        if (parsedResult.isFailure) {
-            val errMsg = parsedResult.exceptionOrNull()?.message ?: "Invalid EQ profile JSON format"
-            _eqImportError.value = errMsg
-            onNotify(errMsg, true)
-            return false
-        }
-        val profiles = parsedResult.getOrNull().orEmpty()
-        _eqImportError.value = null
         scope.launch {
+            val parsedResult = withContext(Dispatchers.Default) {
+                MainViewModel.parseAndValidateEqJson(jsonStr)
+            }
+            if (parsedResult.isFailure) {
+                val errMsg = parsedResult.exceptionOrNull()?.message ?: "Invalid EQ profile JSON format"
+                _eqImportError.value = errMsg
+                onNotify(errMsg, true)
+                onResult(false)
+                return@launch
+            }
+            val profiles = parsedResult.getOrNull().orEmpty()
+            _eqImportError.value = null
             profiles.forEach { settingsRepository.saveEqProfile(it) }
             onNotify("Successfully imported ${profiles.size} custom EQ preset(s)", false)
+            onResult(true)
         }
-        return true
     }
 }

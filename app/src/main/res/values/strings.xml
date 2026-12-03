@@ -262,4 +262,10 @@
     <string name="error_log_empty_body">Everything is running cleanly. Any crashes, Bluetooth GATT failures, or audio interruptions will be logged here automatically.</string>
     <string name="error_log_empty_filtered_title">No Matching Error Entries</string>
     <string name="error_log_empty_filtered_body">Try clearing your search query or adjusting the status, severity, and cause filters.</string>
+
+    <!-- Phase 5: Auto-Reconnect & Hearing Assist EQ/Balance -->
+    <string name="settings_auto_reconnect_title">Auto-Reconnect Last Earbuds</string>
+    <string name="settings_auto_reconnect_subtitle">Automatically attempt GATT reconnect to your last paired earbuds when opening the app</string>
+    <string name="assist_eq_sync_title">Sync EQ Clarity Curve (2–8 kHz)</string>
+    <string name="assist_eq_sync_subtitle">Applies high-band speech presence from your active EQ or Hearing Calibration profile</string>
 </resources>

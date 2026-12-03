@@ -1,5 +1,6 @@
 package com.example.domain
 
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class CareTask(
@@ -138,6 +139,34 @@ object BatteryHealthCalculator {
     }
 }
 
+data class ChargeCycleDeltaResult(
+    val nextPendingChargePercent: Int,
+    val cyclesGained: Int
+)
+
+object ChargeCycleTracker {
+    fun accumulate(
+        previousAveragePercent: Int?,
+        currentAveragePercent: Int?,
+        pendingChargePercent: Int
+    ): ChargeCycleDeltaResult {
+        val currentPending = pendingChargePercent.coerceIn(0, 99)
+        if (previousAveragePercent == null || currentAveragePercent == null) {
+            return ChargeCycleDeltaResult(currentPending, cyclesGained = 0)
+        }
+        val gain = (currentAveragePercent - previousAveragePercent).coerceAtLeast(0)
+        // Ignore unrealistic single-jump telemetry spikes (>60%) caused by cold-start reads
+        if (gain == 0 || gain > 60) {
+            return ChargeCycleDeltaResult(currentPending, cyclesGained = 0)
+        }
+        val total = currentPending + gain
+        return ChargeCycleDeltaResult(
+            nextPendingChargePercent = total % 100,
+            cyclesGained = total / 100
+        )
+    }
+}
+
 object SleepFadeCalculator {
     const val DEFAULT_FADE_WINDOW_SECONDS = 30
 
@@ -267,7 +296,7 @@ object FrequencySweepCalculator {
     fun frequencyAtProgress(progress: Float): Int {
         val clamped = progress.coerceIn(0f, 1f).toDouble()
         val ratio = MAX_HZ.toDouble() / MIN_HZ.toDouble()
-        val hz = MIN_HZ.toDouble() * Math.pow(ratio, clamped)
+        val hz = MIN_HZ.toDouble() * ratio.pow(clamped)
         return hz.roundToInt().coerceIn(MIN_HZ, MAX_HZ)
     }
 }

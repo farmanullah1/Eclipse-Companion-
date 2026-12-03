@@ -156,7 +156,7 @@ class HearingAssistEngine(
             )
             val minTrackBuf = AudioTrack.getMinBufferSize(
                 SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
             if (minRecordBuf <= 0 || minTrackBuf <= 0) {
@@ -166,14 +166,14 @@ class HearingAssistEngine(
                 return false
             }
 
-            val bufferSize = maxOf(minRecordBuf, minTrackBuf, BUFFER_FRAMES * 2)
+            val bufferSize = maxOf(minRecordBuf * 2, minTrackBuf, BUFFER_FRAMES * 4)
 
             audioRecord = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize * 2
+                bufferSize
             )
 
             val audioAttributes = AudioAttributes.Builder()
@@ -183,7 +183,7 @@ class HearingAssistEngine(
 
             val audioFormat = AudioFormat.Builder()
                 .setSampleRate(SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .build()
 
@@ -212,7 +212,7 @@ class HearingAssistEngine(
 
             workerThread = Thread({
                 val inputBuffer = ShortArray(BUFFER_FRAMES)
-                val outputBuffer = ShortArray(BUFFER_FRAMES)
+                val outputStereoBuffer = ShortArray(BUFFER_FRAMES * 2)
                 var unexpectedError = false
 
                 var frameCounter = 0
@@ -223,9 +223,9 @@ class HearingAssistEngine(
                         -1
                     }
                     if (read > 0) {
-                        processor.processBuffer(inputBuffer, outputBuffer, read, _settings.value)
+                        processor.processStereoBuffer(inputBuffer, outputStereoBuffer, read, _settings.value)
                         try {
-                            audioTrack?.write(outputBuffer, 0, read)
+                            audioTrack?.write(outputStereoBuffer, 0, read * 2)
                         } catch (_: Exception) {
                             unexpectedError = true
                             break

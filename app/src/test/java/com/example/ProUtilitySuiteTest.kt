@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.audio.ToolMode
+import com.example.domain.ChargeCycleTracker
 import com.example.domain.EarbudSide
 import com.example.domain.EqProfile
 import com.example.domain.TouchAction
@@ -110,5 +111,33 @@ class ProUtilitySuiteTest {
         assertTrue(lowReading <= threshold)
         assertTrue(boundaryReading <= threshold)
         assertTrue(healthyReading > threshold)
+    }
+
+    @Test
+    fun charge_cycle_tracker_accumulates_deltas_and_ignores_drain_or_spikes() {
+        // 35% gain adds to 0 pending -> 35 pending, 0 cycles
+        val step1 = ChargeCycleTracker.accumulate(previousAveragePercent = 40, currentAveragePercent = 75, pendingChargePercent = 0)
+        assertEquals(35, step1.nextPendingChargePercent)
+        assertEquals(0, step1.cyclesGained)
+
+        // Discharge is ignored cleanly
+        val drain = ChargeCycleTracker.accumulate(previousAveragePercent = 75, currentAveragePercent = 50, pendingChargePercent = step1.nextPendingChargePercent)
+        assertEquals(35, drain.nextPendingChargePercent)
+        assertEquals(0, drain.cyclesGained)
+
+        // Another +50% gain -> 85 pending, 0 cycles
+        val step2 = ChargeCycleTracker.accumulate(previousAveragePercent = 30, currentAveragePercent = 80, pendingChargePercent = drain.nextPendingChargePercent)
+        assertEquals(85, step2.nextPendingChargePercent)
+        assertEquals(0, step2.cyclesGained)
+
+        // +30% gain crosses 100% -> 1 cycle gained and 15% carried over
+        val rollover = ChargeCycleTracker.accumulate(previousAveragePercent = 50, currentAveragePercent = 80, pendingChargePercent = step2.nextPendingChargePercent)
+        assertEquals(15, rollover.nextPendingChargePercent)
+        assertEquals(1, rollover.cyclesGained)
+
+        // Cold-start jump >60% is ignored
+        val spike = ChargeCycleTracker.accumulate(previousAveragePercent = 10, currentAveragePercent = 95, pendingChargePercent = rollover.nextPendingChargePercent)
+        assertEquals(15, spike.nextPendingChargePercent)
+        assertEquals(0, spike.cyclesGained)
     }
 }

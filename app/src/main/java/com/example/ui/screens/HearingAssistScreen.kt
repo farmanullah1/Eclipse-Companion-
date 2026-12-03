@@ -89,6 +89,9 @@ fun HearingAssistScreen(
     val peakLimiterEngaged by viewModel.hearingAssistEngine.peakLimiterEngaged.collectAsState()
     val routeInfo by viewModel.audioRouteMonitor.routeState.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
+    val eqSyncEnabled by viewModel.hearingAssistEqSyncEnabled.collectAsState()
+    val activeEqProfile by viewModel.activeEqProfile.collectAsState()
+    val channelBalance by viewModel.channelBalance.collectAsState()
 
     var inputGain by remember { mutableFloatStateOf(settings.inputGain) }
     var outputGain by remember { mutableFloatStateOf(settings.outputGain) }
@@ -578,6 +581,56 @@ fun HearingAssistScreen(
                             checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                             checkedTrackColor = MaterialTheme.colorScheme.primary
                         )
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = stringResource(R.string.assist_eq_sync_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val presenceLabel = if (eqSyncEnabled) {
+                            "${activeEqProfile.name} (${String.format("%+.1f", settings.presenceBoostDb)} dB)"
+                        } else {
+                            stringResource(R.string.assist_eq_sync_subtitle)
+                        }
+                        Text(
+                            text = presenceLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (eqSyncEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = eqSyncEnabled,
+                        onCheckedChange = { checked ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.setHearingAssistEqSyncEnabled(checked)
+                        },
+                        modifier = Modifier.testTag("hearing_assist_eq_sync_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+
+                if (kotlin.math.abs(channelBalance) > 0.02f) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val balPct = (kotlin.math.abs(channelBalance) * 100).roundToInt()
+                    val balDir = if (channelBalance < 0f) "Left" else "Right"
+                    Text(
+                        text = "Stereo Balance Trim active: $balPct% $balDir (set in Channel & Latency)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("hearing_assist_balance_badge")
                     )
                 }
             }

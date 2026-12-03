@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.ToolMode
+import com.example.domain.ConnectionPhase
 import com.example.domain.ErrorScope
+import com.example.domain.ListeningMode
 import com.example.ui.components.EclipseArtwork
 import com.example.ui.components.EclipseFilterBar
 import com.example.ui.components.EclipseFilterChip
@@ -64,6 +66,9 @@ fun EarTipFitTestScreen(
     val earbudFinish by viewModel.earbudFinish.collectAsState()
     val onboardingState by viewModel.onboardingState.collectAsState()
     val activeError by viewModel.activeError.collectAsState()
+    val connectionState by viewModel.bluetoothRepository.connectionState.collectAsState()
+    val listeningMode by viewModel.bluetoothRepository.currentListeningMode.collectAsState()
+    val isModePending by viewModel.isModePending.collectAsState()
     val isTesting = soundMode == ToolMode.FIT_TEST
     val fitResult by viewModel.fitTestResult.collectAsState()
     val haptic = LocalHapticFeedback.current
@@ -166,6 +171,41 @@ fun EarTipFitTestScreen(
                                     earbudLabel = "Right Earbud",
                                     hasGoodSeal = currentResult.second
                                 )
+                                Text(
+                                    text = "Did bass resonance sound deep & sealed in both ears?",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                EclipseFilterBar(scrollable = true) {
+                                    EclipseFilterChip(
+                                        label = "Both Sealed",
+                                        selected = currentResult.first && currentResult.second,
+                                        onClick = { viewModel.reportFitTestObservation(leftSealed = true, rightSealed = true) },
+                                        showCheckWhenSelected = true,
+                                        testTag = "fit_observe_both_sealed"
+                                    )
+                                    EclipseFilterChip(
+                                        label = "Left Leaky",
+                                        selected = !currentResult.first && currentResult.second,
+                                        onClick = { viewModel.reportFitTestObservation(leftSealed = false, rightSealed = true) },
+                                        showCheckWhenSelected = true,
+                                        testTag = "fit_observe_left_leaky"
+                                    )
+                                    EclipseFilterChip(
+                                        label = "Right Leaky",
+                                        selected = currentResult.first && !currentResult.second,
+                                        onClick = { viewModel.reportFitTestObservation(leftSealed = true, rightSealed = false) },
+                                        showCheckWhenSelected = true,
+                                        testTag = "fit_observe_right_leaky"
+                                    )
+                                    EclipseFilterChip(
+                                        label = "Both Loose",
+                                        selected = !currentResult.first && !currentResult.second,
+                                        onClick = { viewModel.reportFitTestObservation(leftSealed = false, rightSealed = false) },
+                                        showCheckWhenSelected = true,
+                                        testTag = "fit_observe_both_loose"
+                                    )
+                                }
                             }
                         }
                     }
@@ -193,6 +233,43 @@ fun EarTipFitTestScreen(
                         text = if (fitResult != null) "Retest Seal" else "Begin Seal Test",
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+
+                if (connectionState.phase == ConnectionPhase.READY) {
+                    EclipseMinimalCard(modifier = Modifier.testTag("fit_anc_comparison_card")) {
+                        EclipseSectionLabel(text = "PASSIVE ISOLATION COMPARE")
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Switch between Active Noise Cancellation and Off while seated in your ears to hear whether ear tips block ambient rumble passively.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        EclipseFilterBar(scrollable = false) {
+                            EclipseFilterChip(
+                                label = "ANC On",
+                                selected = listeningMode == ListeningMode.ANC,
+                                onClick = {
+                                    if (!isModePending) {
+                                        viewModel.selectListeningMode(ListeningMode.ANC)
+                                    }
+                                },
+                                showCheckWhenSelected = true,
+                                testTag = "fit_compare_anc"
+                            )
+                            EclipseFilterChip(
+                                label = "Off (Passive Seal)",
+                                selected = listeningMode == ListeningMode.NORMAL,
+                                onClick = {
+                                    if (!isModePending) {
+                                        viewModel.selectListeningMode(ListeningMode.NORMAL)
+                                    }
+                                },
+                                showCheckWhenSelected = true,
+                                testTag = "fit_compare_off"
+                            )
+                        }
+                    }
                 }
 
                 EclipseMinimalCard(modifier = Modifier.testTag("fit_reminder_schedule_card")) {

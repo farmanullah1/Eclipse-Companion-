@@ -3,6 +3,7 @@ package com.example
 import com.example.domain.AudioCodecInfo
 import com.example.domain.AudioScene
 import com.example.domain.AutomationRuleEvaluator
+import com.example.domain.DeviceAcousticProfile
 import com.example.domain.DeviceTouchSettings
 import com.example.domain.EarbudSide
 import com.example.domain.EarbudTouchConfig
@@ -14,6 +15,7 @@ import com.example.domain.FullBackupCodec
 import com.example.domain.FullBackupPayload
 import com.example.domain.LinkStabilityEvaluator
 import com.example.domain.LinkStabilityStatus
+import com.example.domain.ListeningMode
 import com.example.domain.OnboardingChecklistState
 import com.example.domain.OnboardingStep
 import com.example.domain.ProfileAutomationRule
@@ -229,7 +231,36 @@ class EcosystemEnhancementsTest {
                 fitReminderIntervalDays = 30,
                 lastFitTestEpochMs = 555666777L
             ),
-            linkStabilityGuardEnabled = true
+            linkStabilityGuardEnabled = true,
+            deviceProfiles = listOf(
+                DeviceAcousticProfile(
+                    normalizedAddress = "AA:BB:CC:11:22:33",
+                    deviceName = "Ronin Eclipse Pro",
+                    listeningMode = ListeningMode.TRANSPARENCY,
+                    ancStrengthPercent = 65,
+                    windNoiseReduction = true,
+                    eqProfileId = customEq.id,
+                    earbudFinish = EarbudFinish.OBSIDIAN_BLACK,
+                    bassBoostEnabled = true,
+                    bassBoostLevel = 65,
+                    virtualizerEnabled = false,
+                    virtualizerLevel = 30,
+                    spatialAudioEnabled = true,
+                    spatialRoomSize = 85,
+                    spatialWidth = 70,
+                    spatialWarmth = 50
+                )
+            ),
+            bassBoostEnabled = true,
+            bassBoostLevel = 70,
+            virtualizerEnabled = true,
+            virtualizerLevel = 55,
+            spatialAudioEnabled = true,
+            spatialRoomSize = 80,
+            spatialWidth = 75,
+            spatialWarmth = 45,
+            autoReconnectOnLaunch = true,
+            hearingAssistEqSyncEnabled = true
         )
 
         val sections = payload.sectionSummary()
@@ -238,7 +269,39 @@ class EcosystemEnhancementsTest {
         assertTrue(sections.contains("Touch Controls"))
         assertTrue(sections.contains("Audio & ANC"))
         assertTrue(sections.contains("${ProfileAutomationRule.DEFAULTS.size} Automation Rules"))
+        assertTrue(sections.contains("1 Device Profiles"))
         assertTrue(sections.contains("Care & Link Guard"))
+
+        val encoded = FullBackupCodec.encode(payload)
+        val decoded = FullBackupCodec.decode(encoded).getOrThrow()
+        assertEquals(2, decoded.version)
+        assertEquals(AppThemeOption.STUDIO_GOLD, decoded.appTheme)
+        assertEquals(true, decoded.bassBoostEnabled)
+        assertEquals(70, decoded.bassBoostLevel)
+        assertEquals(true, decoded.virtualizerEnabled)
+        assertEquals(55, decoded.virtualizerLevel)
+        assertEquals(true, decoded.spatialAudioEnabled)
+        assertEquals(80, decoded.spatialRoomSize)
+        assertEquals(75, decoded.spatialWidth)
+        assertEquals(45, decoded.spatialWarmth)
+        assertEquals(true, decoded.autoReconnectOnLaunch)
+        assertEquals(true, decoded.hearingAssistEqSyncEnabled)
+        assertEquals(1, decoded.customEqProfiles.size)
+        assertEquals(1, decoded.deviceProfiles.size)
+        val dp = decoded.deviceProfiles.first()
+        assertEquals(ListeningMode.TRANSPARENCY, dp.listeningMode)
+        assertEquals(true, dp.bassBoostEnabled)
+        assertEquals(65, dp.bassBoostLevel)
+        assertEquals(30, dp.virtualizerLevel)
+        assertEquals(true, dp.spatialAudioEnabled)
+        assertEquals(85, dp.spatialRoomSize)
+        assertEquals(50, dp.spatialWarmth)
+
+        val v1Decoded = FullBackupCodec.decode(
+            """[{"name":"Legacy V1","bands":[{"hz":63,"gain":3.0}]}]"""
+        ).getOrThrow()
+        assertEquals(1, v1Decoded.version)
+        assertEquals(1, v1Decoded.customEqProfiles.size)
 
         assertTrue(FullBackupCodec.decode("   ").isFailure)
     }

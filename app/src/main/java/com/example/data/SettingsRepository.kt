@@ -50,6 +50,17 @@ interface SettingsRepository {
     val callVoicePresetName: Flow<String>
     val deviceProfiles: Flow<Map<String, DeviceAcousticProfile>>
     val dailyDoseLedger: Flow<DailyDoseLedger>
+    val bassBoostEnabled: Flow<Boolean>
+    val bassBoostLevel: Flow<Int>
+    val virtualizerEnabled: Flow<Boolean>
+    val virtualizerLevel: Flow<Int>
+    val spatialAudioEnabled: Flow<Boolean>
+    val spatialRoomSize: Flow<Int>
+    val spatialWidth: Flow<Int>
+    val spatialWarmth: Flow<Int>
+    val autoReconnectOnLaunch: Flow<Boolean>
+    val pendingChargePercent: Flow<Int>
+    val hearingAssistEqSyncEnabled: Flow<Boolean>
 
     suspend fun setPreferredListeningMode(mode: ListeningMode?)
     suspend fun setDarkThemeEnabled(enabled: Boolean?)
@@ -93,5 +104,11 @@ interface SettingsRepository {
     suspend fun updateDailyDoseLedger(ledger: DailyDoseLedger)
     suspend fun exportFullBackupSnapshot(): FullBackupPayload
     suspend fun applyFullBackup(payload: FullBackupPayload)
+    suspend fun setBassBoostSettings(enabled: Boolean, level: Int)
+    suspend fun setVirtualizerSettings(enabled: Boolean, level: Int)
+    suspend fun setSpatialSettings(enabled: Boolean, roomSize: Int, width: Int, warmth: Int)
+    suspend fun setAutoReconnectOnLaunch(enabled: Boolean)
+    suspend fun setPendingChargePercent(percent: Int)
+    suspend fun setHearingAssistEqSyncEnabled(enabled: Boolean)
     suspend fun clearLocalData()
 }

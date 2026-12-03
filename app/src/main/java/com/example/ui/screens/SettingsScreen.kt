@@ -141,6 +141,7 @@ fun SettingsScreen(
     val eqImportError by viewModel.eqImportError.collectAsState()
     val openErrorLogCount by viewModel.openErrorLogCount.collectAsState()
     val errorLogs by viewModel.errorLogs.collectAsState()
+    val autoReconnectOnLaunch by viewModel.autoReconnectOnLaunch.collectAsState()
     val eclipseColors = LocalEclipseColors.current
 
     var showClearDialog by remember { mutableStateOf(false) }
@@ -208,7 +209,7 @@ fun SettingsScreen(
     val showAppearanceCard = matchesSection(SettingsCategoryFilter.THEME, "appearance system light dark amoled pure black dynamic color high contrast accessibility schedule evening night typography font scale readable")
     val showFinishCard = matchesSection(SettingsCategoryFilter.DEVICE, "hardware colorway finish titanium gold obsidian artwork earbuds")
     val showPaletteCard = matchesSection(SettingsCategoryFilter.THEME, "visual palette obsidian cyberpunk studio gold colors theme")
-    val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent ear tip seal fit reminder cadence")
+    val showBatteryCard = matchesSection(SettingsCategoryFilter.DEVICE, "low battery alert threshold warning percent ear tip seal fit reminder cadence auto reconnect launch bluetooth earbuds")
     val showEqPortabilityCard = matchesSection(SettingsCategoryFilter.AUDIO, "eq equalizer 10-band json export import backup restore full settings file audio")
     val showPrivacyCard = matchesSection(SettingsCategoryFilter.DEVICE, "privacy permissions offline quick start checklist tour help manual guide error log crash bug diagnostics")
     val showClearButton = matchesSection(SettingsCategoryFilter.DEVICE, "clear local data reset delete preferences")
@@ -965,6 +966,38 @@ fun SettingsScreen(
                                 )
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.settings_auto_reconnect_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_auto_reconnect_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = autoReconnectOnLaunch,
+                                onCheckedChange = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setAutoReconnectOnLaunch(it)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("auto_reconnect_switch")
+                            )
+                        }
                     }
                     }
 
@@ -1366,10 +1399,11 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val ok = viewModel.importCustomProfilesJson(importInputText)
-                        if (ok) {
-                            showImportDialog = false
-                            importInputText = ""
+                        viewModel.importCustomProfilesJson(importInputText) { ok ->
+                            if (ok) {
+                                showImportDialog = false
+                                importInputText = ""
+                            }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(

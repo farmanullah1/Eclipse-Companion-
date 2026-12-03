@@ -15,6 +15,14 @@ data class DeviceAcousticProfile(
     val windNoiseReduction: Boolean = false,
     val eqProfileId: String = "mood_default",
     val earbudFinish: EarbudFinish = EarbudFinish.AUTO,
+    val bassBoostEnabled: Boolean = false,
+    val bassBoostLevel: Int = 50,
+    val virtualizerEnabled: Boolean = false,
+    val virtualizerLevel: Int = 50,
+    val spatialAudioEnabled: Boolean = false,
+    val spatialRoomSize: Int = 50,
+    val spatialWidth: Int = 65,
+    val spatialWarmth: Int = 40,
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 ) {
     companion object {
