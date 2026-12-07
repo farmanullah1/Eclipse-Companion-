@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,14 +99,18 @@ internal fun SmartAudioSceneStrip(
                 text = stringResource(R.string.home_scenes_label),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                letterSpacing = 1.sp
+                letterSpacing = 1.sp,
+                maxLines = 1
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = activeScene?.subtitle ?: stringResource(R.string.home_scenes_subtitle),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (activeScene != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f, fill = false)
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -235,7 +240,7 @@ internal fun QuickEqPresetStrip(
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(bg)
-                        .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+                        .border(LocalEclipseColors.current.cardBorderWidth, borderCol, RoundedCornerShape(14.dp))
                         .clickable(role = Role.Button) { onSelectPreset(profile) }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +332,7 @@ internal fun ActionTile(
             .heightIn(min = 128.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(containerColor)
-            .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+            .border(LocalEclipseColors.current.cardBorderWidth, borderColor, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(14.dp)
     ) {

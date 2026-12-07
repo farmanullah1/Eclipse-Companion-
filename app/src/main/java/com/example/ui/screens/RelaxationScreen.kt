@@ -58,6 +58,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.Locale
 import com.example.R
 import com.example.audio.RelaxationSound
 import com.example.audio.ToolMode
@@ -67,6 +70,7 @@ import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSectionLabel
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -86,18 +90,25 @@ fun RelaxationScreen(
 
     val isPlaying = currentMode == ToolMode.RELAXATION
     val audioError = activeError?.takeIf { it.scope == ErrorScope.AUDIO_TOOLS }
+    val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
 
-    val infiniteTransition = rememberInfiniteTransition(label = "breath_orb")
-    val breathPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breath_phase"
-    )
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val breathPhase = if (isPlaying && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        val infiniteTransition = rememberInfiniteTransition(label = "breath_orb")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breath_phase"
+        )
+        animated
+    } else {
+        0f
+    }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_relaxation),
@@ -160,7 +171,7 @@ fun RelaxationScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             val displaySec = if (isPlaying) maxOf(0, totalSec - progressSec) else selectedDurationMinutes * 60
                             Text(
-                                text = String.format("%02d:%02d", displaySec / 60, displaySec % 60),
+                                text = String.format(Locale.US, "%02d:%02d", displaySec / 60, displaySec % 60),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -259,7 +270,7 @@ fun RelaxationScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(cardBg)
                                 .border(
-                                    1.dp,
+                                    eclipseColors.cardBorderWidth,
                                     if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                     RoundedCornerShape(14.dp)
                                 )
@@ -297,15 +308,33 @@ fun RelaxationScreen(
 
                 EclipseSectionLabel(text = stringResource(R.string.relax_session_duration))
 
-                EclipseFilterBar(scrollable = false) {
-                    listOf(5, 10, 15, 30).forEach { mins ->
-                        EclipseFilterChip(
-                            label = "${mins}m",
-                            selected = selectedDurationMinutes == mins,
-                            onClick = { viewModel.setRelaxationDuration(mins) },
-                            modifier = Modifier.weight(1f),
-                            testTag = "relax_duration_${mins}m"
-                        )
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 300.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(5, 10, 15, 30).forEach { mins ->
+                                EclipseFilterChip(
+                                    label = "${mins}m",
+                                    selected = selectedDurationMinutes == mins,
+                                    onClick = { viewModel.setRelaxationDuration(mins) },
+                                    modifier = Modifier.weight(1f),
+                                    testTag = "relax_duration_${mins}m"
+                                )
+                            }
+                        }
+                    } else {
+                        EclipseFilterBar(scrollable = false) {
+                            listOf(5, 10, 15, 30).forEach { mins ->
+                                EclipseFilterChip(
+                                    label = "${mins}m",
+                                    selected = selectedDurationMinutes == mins,
+                                    onClick = { viewModel.setRelaxationDuration(mins) },
+                                    testTag = "relax_duration_${mins}m"
+                                )
+                            }
+                        }
                     }
                 }
 

@@ -141,7 +141,7 @@ internal fun VolumeHealthSummaryCard(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(zoneColor.copy(alpha = 0.16f))
-                    .border(1.dp, zoneColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .border(eclipseColors.cardBorderWidth, zoneColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
@@ -310,7 +310,10 @@ internal fun InteractiveOnboardingChecklistCard(
                         text = if (state.isAllComplete) stringResource(R.string.checklist_complete_title)
                         else stringResource(R.string.checklist_title),
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     EclipseStatusPill(
                         text = "${state.completedCount}/${state.totalCount}",

@@ -36,7 +36,11 @@ class AudioRouteMonitor(context: Context) {
                 }
             }
             deviceCallback = cb
-            audioManager.registerAudioDeviceCallback(cb, null)
+            try {
+                audioManager.registerAudioDeviceCallback(cb, null)
+            } catch (_: Exception) {
+                deviceCallback = null
+            }
         }
     }
 
@@ -58,7 +62,11 @@ class AudioRouteMonitor(context: Context) {
         var route = "Phone Speaker"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val devices = try {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            } catch (_: Exception) {
+                emptyArray()
+            }
             for (d in devices) {
                 when (d.type) {
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,

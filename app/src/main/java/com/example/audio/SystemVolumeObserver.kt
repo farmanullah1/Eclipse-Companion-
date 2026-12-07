@@ -90,11 +90,21 @@ class SystemVolumeObserver(context: Context) {
         }
     }
 
+    data class VolumeCapResult(
+        val volumePercent: Int,
+        val applied: Boolean,
+        val failureReason: String? = null
+    )
+
     /**
      * Lowers STREAM_MUSIC volume down to [targetPercent] (default 70%) without ever raising volume.
      */
     fun capMediaVolume(targetPercent: Int = 70): Int {
-        val am = audioManager ?: return refreshNow()
+        return capMediaVolumeWithStatus(targetPercent).volumePercent
+    }
+
+    fun capMediaVolumeWithStatus(targetPercent: Int = 70): VolumeCapResult {
+        val am = audioManager ?: return VolumeCapResult(refreshNow(), false, "Audio service unavailable.")
         return try {
             val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val currentIdx = am.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -102,9 +112,19 @@ class SystemVolumeObserver(context: Context) {
             if (targetIdx < currentIdx && maxVol > 0) {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
             }
-            refreshNow()
-        } catch (_: Exception) {
-            refreshNow()
+            VolumeCapResult(volumePercent = refreshNow(), applied = true)
+        } catch (se: SecurityException) {
+            VolumeCapResult(
+                volumePercent = refreshNow(),
+                applied = false,
+                failureReason = "Volume change blocked by Do Not Disturb or device policy."
+            )
+        } catch (e: Exception) {
+            VolumeCapResult(
+                volumePercent = refreshNow(),
+                applied = false,
+                failureReason = e.message ?: "Unable to adjust system media volume."
+            )
         }
     }
 

@@ -86,7 +86,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.example.R
 import com.example.domain.BatteryState
 import com.example.domain.FontScalePreference
@@ -144,10 +146,10 @@ fun SettingsScreen(
     val autoReconnectOnLaunch by viewModel.autoReconnectOnLaunch.collectAsState()
     val eclipseColors = LocalEclipseColors.current
 
-    var showClearDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var importInputText by remember { mutableStateOf("") }
-    var previewListeningMode by remember { mutableStateOf(ListeningMode.ANC) }
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var importInputText by rememberSaveable { mutableStateOf("") }
+    var previewListeningMode by rememberSaveable { mutableStateOf(ListeningMode.ANC) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedFilter by rememberSaveable { mutableStateOf(SettingsCategoryFilter.ALL) }
     val clipboardManager = LocalClipboardManager.current
@@ -252,7 +254,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                             .padding(16.dp)
                             .testTag("live_theme_preview_card")
                     ) {
@@ -340,7 +342,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                             .padding(16.dp)
                     ) {
                         Column {
@@ -366,31 +368,62 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            EclipseFilterBar(scrollable = false) {
-                                EclipseFilterChip(
-                                    label = "System",
-                                    leadingIcon = Icons.Default.BrightnessAuto,
-                                    selected = appearanceMode == AppearanceMode.SYSTEM,
-                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.SYSTEM) },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "appearance_mode_system"
-                                )
-                                EclipseFilterChip(
-                                    label = "Light",
-                                    leadingIcon = Icons.Default.LightMode,
-                                    selected = appearanceMode == AppearanceMode.LIGHT,
-                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.LIGHT) },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "appearance_mode_light"
-                                )
-                                EclipseFilterChip(
-                                    label = "Dark",
-                                    leadingIcon = Icons.Default.DarkMode,
-                                    selected = appearanceMode == AppearanceMode.DARK,
-                                    onClick = { viewModel.setAppearanceMode(AppearanceMode.DARK) },
-                                    modifier = Modifier.weight(1f),
-                                    testTag = "appearance_mode_dark"
-                                )
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                if (maxWidth >= 290.dp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                                    ) {
+                                        EclipseFilterChip(
+                                            label = "System",
+                                            leadingIcon = Icons.Default.BrightnessAuto,
+                                            selected = appearanceMode == AppearanceMode.SYSTEM,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.SYSTEM) },
+                                            modifier = Modifier.weight(1f),
+                                            testTag = "appearance_mode_system"
+                                        )
+                                        EclipseFilterChip(
+                                            label = "Light",
+                                            leadingIcon = Icons.Default.LightMode,
+                                            selected = appearanceMode == AppearanceMode.LIGHT,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.LIGHT) },
+                                            modifier = Modifier.weight(1f),
+                                            testTag = "appearance_mode_light"
+                                        )
+                                        EclipseFilterChip(
+                                            label = "Dark",
+                                            leadingIcon = Icons.Default.DarkMode,
+                                            selected = appearanceMode == AppearanceMode.DARK,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.DARK) },
+                                            modifier = Modifier.weight(1f),
+                                            testTag = "appearance_mode_dark"
+                                        )
+                                    }
+                                } else {
+                                    EclipseFilterBar(scrollable = false) {
+                                        EclipseFilterChip(
+                                            label = "System",
+                                            leadingIcon = Icons.Default.BrightnessAuto,
+                                            selected = appearanceMode == AppearanceMode.SYSTEM,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.SYSTEM) },
+                                            testTag = "appearance_mode_system"
+                                        )
+                                        EclipseFilterChip(
+                                            label = "Light",
+                                            leadingIcon = Icons.Default.LightMode,
+                                            selected = appearanceMode == AppearanceMode.LIGHT,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.LIGHT) },
+                                            testTag = "appearance_mode_light"
+                                        )
+                                        EclipseFilterChip(
+                                            label = "Dark",
+                                            leadingIcon = Icons.Default.DarkMode,
+                                            selected = appearanceMode == AppearanceMode.DARK,
+                                            onClick = { viewModel.setAppearanceMode(AppearanceMode.DARK) },
+                                            testTag = "appearance_mode_dark"
+                                        )
+                                    }
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
@@ -601,7 +634,7 @@ fun SettingsScreen(
                                 ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text(
-                                            text = "Evening window: %02d:00 → %02d:00".format(darkScheduleStartHour, darkScheduleEndHour),
+                                            text = String.format(Locale.US, "Evening window: %02d:00 → %02d:00", darkScheduleStartHour, darkScheduleEndHour),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -670,7 +703,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                             .padding(16.dp)
                     ) {
                         Column {
@@ -704,6 +737,7 @@ fun SettingsScreen(
                                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                         label = "finish_border"
                                     )
+                                    val optionBorderWidth = if (isSel) maxOf(1.5.dp, eclipseColors.cardBorderWidth) else eclipseColors.cardBorderWidth
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -713,7 +747,7 @@ fun SettingsScreen(
                                                 if (isSel) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                                                 else MaterialTheme.colorScheme.background
                                             )
-                                            .border(if (isSel) 1.5.dp else 1.dp, borderCol, RoundedCornerShape(12.dp))
+                                            .border(optionBorderWidth, borderCol, RoundedCornerShape(12.dp))
                                             .clickable(role = Role.RadioButton) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 viewModel.setEarbudFinish(finishOption)
@@ -762,7 +796,7 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                             .padding(16.dp)
                     ) {
                         Column {
@@ -796,6 +830,7 @@ fun SettingsScreen(
                                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                         label = "palette_border"
                                     )
+                                    val paletteBorderWidth = if (isSelected) maxOf(1.5.dp, eclipseColors.cardBorderWidth) else eclipseColors.cardBorderWidth
 
                                     Box(
                                         modifier = Modifier
@@ -807,7 +842,7 @@ fun SettingsScreen(
                                                 else MaterialTheme.colorScheme.background
                                             )
                                             .border(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                width = paletteBorderWidth,
                                                 color = borderColor,
                                                 shape = RoundedCornerShape(12.dp)
                                             )
@@ -836,14 +871,14 @@ fun SettingsScreen(
                                                             .size(14.dp)
                                                             .clip(CircleShape)
                                                             .background(themeOption.lightPreviewColor)
-                                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, CircleShape)
                                                     )
                                                     Box(
                                                         modifier = Modifier
                                                             .size(14.dp)
                                                             .clip(CircleShape)
                                                             .background(themeOption.darkPreviewColor)
-                                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, CircleShape)
                                                     )
                                                     Box(
                                                         modifier = Modifier
@@ -1025,91 +1060,188 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    exportFileLauncher.launch("eclipse-companion-backup.json")
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("export_backup_file_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                            ) {
-                                Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Save .json", style = MaterialTheme.typography.labelLarge)
-                            }
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val wideEnoughForPairs = maxWidth >= 290.dp
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (wideEnoughForPairs) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                exportFileLauncher.launch("eclipse-companion-backup.json")
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("export_backup_file_button"),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.primary,
+                                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                            ),
+                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                        ) {
+                                            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Save .json",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
 
-                            OutlinedButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("import_backup_file_button"),
-                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                            ) {
-                                Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Restore File", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        val json = viewModel.exportFullBackupJson()
-                                        clipboardManager.setText(AnnotatedString(json))
-                                        viewModel.showNotification("Full backup JSON copied to clipboard")
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("import_backup_file_button"),
+                                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                        ) {
+                                            Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Restore File",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("copy_full_backup_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.primary
-                                ),
-                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                            ) {
-                                Text("Copy JSON", style = MaterialTheme.typography.labelLarge)
-                            }
 
-                            Button(
-                                onClick = { showImportDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("paste_full_backup_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.primary
-                                ),
-                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                            ) {
-                                Text("Paste JSON", style = MaterialTheme.typography.labelLarge)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    val json = viewModel.exportFullBackupJson()
+                                                    clipboardManager.setText(AnnotatedString(json))
+                                                    viewModel.showNotification("Full backup JSON copied to clipboard")
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("copy_full_backup_button"),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                        ) {
+                                            Text(
+                                                text = "Copy JSON",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        Button(
+                                            onClick = { showImportDialog = true },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("paste_full_backup_button"),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                                contentColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                        ) {
+                                            Text(
+                                                text = "Paste JSON",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            exportFileLauncher.launch("eclipse-companion-backup.json")
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("export_backup_file_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                    ) {
+                                        Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Save .json", style = MaterialTheme.typography.labelLarge)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            importFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("import_backup_file_button"),
+                                        border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                    ) {
+                                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Restore File", style = MaterialTheme.typography.labelLarge)
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                val json = viewModel.exportFullBackupJson()
+                                                clipboardManager.setText(AnnotatedString(json))
+                                                viewModel.showNotification("Full backup JSON copied to clipboard")
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("copy_full_backup_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                    ) {
+                                        Text("Copy JSON", style = MaterialTheme.typography.labelLarge)
+                                    }
+
+                                    Button(
+                                        onClick = { showImportDialog = true },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("paste_full_backup_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.primary
+                                        ),
+                                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                                    ) {
+                                        Text("Paste JSON", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
                             }
                         }
                     }

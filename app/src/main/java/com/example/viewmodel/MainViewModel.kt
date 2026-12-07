@@ -69,20 +69,21 @@ import com.example.sync.SurfaceSyncCommand
 import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.EarbudFinish
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 enum class AppScreen {
     HOME,
@@ -114,8 +115,10 @@ sealed interface NavCommand {
     data object PopBack : NavCommand
 }
 
+private val notificationIdSeq = AtomicLong(1L)
+
 data class UserNotification(
-    val id: Long = System.currentTimeMillis(),
+    val id: Long = notificationIdSeq.getAndIncrement(),
     val message: String,
     val isError: Boolean = false,
     val actionLabel: String? = null,
@@ -137,10 +140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val unacknowledgedCrashCount: StateFlow<Int> = errorLogCoordinator.unacknowledgedCrashCount
     val openErrorLogCount: StateFlow<Int> = errorLogCoordinator.openErrorCount
 
+    @Volatile
+    private var lastRepoErrorAtMs: Long = 0L
+
     val bluetoothRepository: BluetoothRepository = AndroidBluetoothRepository(
         context = application,
         coroutineScope = viewModelScope,
         onErrorEvent = { title, message, throwable ->
+            lastRepoErrorAtMs = System.currentTimeMillis()
             errorLogCoordinator.captureNonFatal(
                 title = title,
                 message = message,
@@ -165,8 +172,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentScreen = MutableStateFlow(AppScreen.HOME)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
 
-    private val _navCommands = MutableSharedFlow<NavCommand>(extraBufferCapacity = 16)
-    val navCommands: SharedFlow<NavCommand> = _navCommands.asSharedFlow()
+    private val _navCommands = Channel<NavCommand>(Channel.BUFFERED)
+    val navCommands = _navCommands.receiveAsFlow()
 
     private val _notification = MutableStateFlow<UserNotification?>(null)
     val notification: StateFlow<UserNotification?> = _notification.asStateFlow()
@@ -273,7 +280,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val windNoiseReductionEnabled: StateFlow<Boolean> = _windNoiseReductionEnabled.asStateFlow()
 
     // Battery Health Cycle Insights & Smart Charging Guard
-    private val _chargeCycleCount = MutableStateFlow(42)
+    private val _chargeCycleCount = MutableStateFlow(14)
     val chargeCycleCount: StateFlow<Int> = _chargeCycleCount.asStateFlow()
     private val _smartChargeGuardEnabled = MutableStateFlow(true)
     val smartChargeGuardEnabled: StateFlow<Boolean> = _smartChargeGuardEnabled.asStateFlow()
@@ -293,7 +300,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        BatteryHealthCalculator.compute(42, null, null, null, true)
+        BatteryHealthCalculator.compute(14, null, null, null, true)
     )
 
     // Sleep Soundscape Auto Fade-Out & Call Voice Clarity
@@ -537,6 +544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         deviceProfileCoordinator.clearSessionHydration()
                         val msg = conn.message ?: "Unable to connect to earbuds."
                         val needsPermission = msg.contains("permission", ignoreCase = true)
+                        val alreadyLoggedByRepo = System.currentTimeMillis() - lastRepoErrorAtMs < 1500L
                         reportError(
                             AppError(
                                 title = "Bluetooth Connection Issue",
@@ -545,7 +553,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 recoveryLabel = if (needsPermission) "Grant Permission" else "Retry Scan",
                                 recoveryAction = if (needsPermission) RecoveryActionType.REQUEST_BLE_PERMISSION else RecoveryActionType.RETRY_SCAN,
                                 scope = ErrorScope.SCAN
-                            )
+                            ),
+                            recordToErrorLog = !alreadyLoggedByRepo
                         )
                     }
                     ConnectionPhase.READY -> {
@@ -728,7 +737,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         callMicTestEngine.setMonitorEnabled(false)
                         showNotification(
                             message = "Headset disconnected — muted live mic monitor to prevent speaker feedback",
-                            isError = true
+                            isError = true,
+                            recordErrorLog = false
                         )
                     }
                 }
@@ -766,12 +776,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     activeEqProfile,
                     audioCodecInfo,
                     signalQualityState
-                ) { scene, eq, codec, sig -> listOf(scene, eq, codec, sig) }
+                ) { scene, eq, codec, sig ->
+                    SurfaceSyncExtras(scene = scene, eq = eq, codec = codec, signal = sig)
+                }
             ) { (conn, batt, mode), extras ->
-                val scene = extras[0] as? AudioScene
-                val eq = extras[1] as EqProfile
-                val codec = extras[2] as AudioCodecInfo
-                val sig = extras[3] as SignalQualityState
                 com.example.widget.EclipseAppWidgetProvider.syncFromApp(
                     context = getApplication(),
                     isConnected = conn.phase == ConnectionPhase.READY,
@@ -782,10 +790,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     activeModeName = mode?.name,
                     isVirtualDemo = conn.deviceId == AndroidBluetoothRepository.VIRTUAL_DEVICE_ID &&
                         conn.phase == ConnectionPhase.READY,
-                    activeSceneName = scene?.name,
-                    eqName = eq.name,
-                    codecLabel = codec.codecName,
-                    signalLabel = sig.band.label
+                    activeSceneName = extras.scene?.name,
+                    eqName = extras.eq.name,
+                    codecLabel = extras.codec.codecName,
+                    signalLabel = extras.signal.band.label
                 )
             }.collect {}
         }
@@ -808,22 +816,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Navigation API (backed by MainActivity NavController + Predictive Back)
     fun navigateTo(screen: AppScreen) {
         cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
-        _navCommands.tryEmit(NavCommand.Navigate(screen))
+        _navCommands.trySend(NavCommand.Navigate(screen))
     }
 
     fun navigateTopLevelTab(screen: AppScreen) {
         cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
-        _navCommands.tryEmit(NavCommand.SwitchTopLevelTab(screen))
+        _navCommands.trySend(NavCommand.SwitchTopLevelTab(screen))
     }
 
     fun navigateStudioTab(screen: AppScreen) {
         cleanupTransientAudioOnLeave(targetScreen = screen, forceStopTransient = false)
-        _navCommands.tryEmit(NavCommand.SwitchStudioTab(screen))
+        _navCommands.trySend(NavCommand.SwitchStudioTab(screen))
     }
 
     fun navigateBack() {
         cleanupTransientAudioOnLeave(targetScreen = AppScreen.HOME, forceStopTransient = true)
-        _navCommands.tryEmit(NavCommand.PopBack)
+        _navCommands.trySend(NavCommand.PopBack)
     }
 
     fun onScreenEntered(screen: AppScreen) {
@@ -859,8 +867,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun capMediaVolumeToSafeLevel() {
-        val resulting = audioTelemetryCoordinator.capVolumeToSafeLevel(70)
-        showNotification("Media volume capped safely at $resulting% (WHO comfort threshold)")
+        val result = audioTelemetryCoordinator.capVolumeToSafeLevelWithStatus(70)
+        if (result.applied) {
+            showNotification("Media volume capped safely at ${result.volumePercent}% (WHO comfort threshold)")
+        } else {
+            showNotification(
+                message = result.failureReason ?: "Unable to adjust system media volume",
+                isError = true,
+                recordErrorLog = false
+            )
+        }
     }
 
     fun dismissLoudVolumeWarning() {
@@ -936,13 +952,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _notification.value = null
     }
 
-    fun reportError(error: AppError) {
+    fun reportError(error: AppError, recordToErrorLog: Boolean = true) {
         _activeError.value = error
-        errorLogCoordinator.captureAppError(
-            error = error,
-            contextAttributes = currentRuntimeContextMap(),
-            isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
-        )
+        if (recordToErrorLog) {
+            errorLogCoordinator.captureAppError(
+                error = error,
+                contextAttributes = currentRuntimeContextMap(),
+                isBluetoothEnabled = runCatching { bluetoothRepository.isBluetoothEnabled() }.getOrNull()
+            )
+        }
     }
 
     fun markErrorLogStatus(entryId: String, status: ErrorLogStatus) {
@@ -1083,6 +1101,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 navigateTopLevelTab(AppScreen.HOME)
             } else {
+                // ConnectionPhase.ERROR collector already reports & logs repository errors
+                val shouldLogHere = state.phase == ConnectionPhase.DISCONNECTED &&
+                    (System.currentTimeMillis() - lastRepoErrorAtMs >= 1500L)
                 reportError(
                     AppError(
                         title = "Connection Failed",
@@ -1091,7 +1112,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         recoveryLabel = "Retry",
                         recoveryAction = RecoveryActionType.RETRY_CONNECT,
                         scope = ErrorScope.SCAN
-                    )
+                    ),
+                    recordToErrorLog = shouldLogHere
                 )
             }
         }
@@ -1388,7 +1410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsRepository.setHearingAssistEqSyncEnabled(enabled) }
         val presence = if (enabled) AudioProcessor.computeEqPresenceBoostDb(activeEqProfile.value.bands) else 0.0f
         showNotification(
-            if (enabled) "Synced Hearing Assist presence with EQ (${String.format("%+.1f", presence)} dB)"
+            if (enabled) "Synced Hearing Assist presence with EQ (${String.format(Locale.US, "%+.1f", presence)} dB)"
             else "Hearing Assist EQ clarity sync paused"
         )
     }
@@ -1422,7 +1444,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 EqBand(hz, preset.bandsDb.getOrElse(idx) { 0f })
             }
             val voiceProfile = EqProfile(
-                id = "call_voice_${preset.name.lowercase()}",
+                id = "call_voice_${preset.name.lowercase(Locale.ROOT)}",
                 name = "Call: ${preset.displayName}",
                 category = EqPresetCategory.MOOD,
                 bands = bands,
@@ -2092,6 +2114,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearLocalData() {
         viewModelScope.launch {
             settingsRepository.clearLocalData()
+            eqStudioCoordinator.clearBypassState()
+            _activeActivityContext.value = null
+            _lastTestedChannel.value = null
+            _latencySamplesMs.value = emptyList()
+            _lastLatencyPulseAtMs.value = 0L
+            _selectedRelaxationMinutes.value = 10
+            _fitTestResult.value = null
+            _fitTestProgress.value = 0f
+            _fitReminderSnoozed.value = false
+            lastAttemptedDeviceId = null
+            lastRetryCommand = null
+            smartGuardAlertedThisSession = false
+            automationLinkCoordinator.manualRuleOverrideUntilMs = 0L
             bluetoothRepository.disconnect()
             showNotification("All local app preferences cleared")
         }
@@ -2165,4 +2200,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private data class SurfaceSyncExtras(
+        val scene: AudioScene?,
+        val eq: EqProfile,
+        val codec: AudioCodecInfo,
+        val signal: SignalQualityState
+    )
 }

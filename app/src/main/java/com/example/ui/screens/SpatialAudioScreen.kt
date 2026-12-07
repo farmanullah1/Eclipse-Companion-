@@ -36,6 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +50,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.domain.SpatialRoomPreset
 import com.example.ui.components.EclipseFilterBar
@@ -200,16 +205,22 @@ private fun SpatialVisualizerSection(
     val activeColor = if (spatialEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     val ringColor = if (spatialEnabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
     val centerNodeColor = MaterialTheme.colorScheme.surfaceVariant
-    val infiniteTransition = rememberInfiniteTransition(label = "spatial_waves")
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spatial_wave_phase"
-    )
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val wavePhase = if (spatialEnabled && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        val infiniteTransition = rememberInfiniteTransition(label = "spatial_waves")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "spatial_wave_phase"
+        )
+        animated
+    } else {
+        0f
+    }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -349,6 +360,10 @@ private fun SpatialSlidersSection(
     warmth: Int,
     onParamsChanged: (Int, Int, Int) -> Unit
 ) {
+    var draftRoomSize by remember(roomSize) { mutableIntStateOf(roomSize) }
+    var draftStageWidth by remember(stageWidth) { mutableIntStateOf(stageWidth) }
+    var draftWarmth by remember(warmth) { mutableIntStateOf(warmth) }
+
     AnimatedVisibility(visible = spatialEnabled) {
         EclipseMinimalCard {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -363,7 +378,7 @@ private fun SpatialSlidersSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "$roomSize%",
+                            text = "$draftRoomSize%",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -372,8 +387,11 @@ private fun SpatialSlidersSection(
                         )
                     }
                     Slider(
-                        value = roomSize.toFloat(),
-                        onValueChange = { onParamsChanged(it.toInt(), stageWidth, warmth) },
+                        value = draftRoomSize.toFloat(),
+                        onValueChange = { draftRoomSize = it.toInt() },
+                        onValueChangeFinished = {
+                            onParamsChanged(draftRoomSize, draftStageWidth, draftWarmth)
+                        },
                         valueRange = 10f..100f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -399,7 +417,7 @@ private fun SpatialSlidersSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "$stageWidth%",
+                            text = "$draftStageWidth%",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -408,8 +426,11 @@ private fun SpatialSlidersSection(
                         )
                     }
                     Slider(
-                        value = stageWidth.toFloat(),
-                        onValueChange = { onParamsChanged(roomSize, it.toInt(), warmth) },
+                        value = draftStageWidth.toFloat(),
+                        onValueChange = { draftStageWidth = it.toInt() },
+                        onValueChangeFinished = {
+                            onParamsChanged(draftRoomSize, draftStageWidth, draftWarmth)
+                        },
                         valueRange = 10f..100f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,
@@ -435,7 +456,7 @@ private fun SpatialSlidersSection(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "$warmth%",
+                            text = "$draftWarmth%",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold
@@ -444,8 +465,11 @@ private fun SpatialSlidersSection(
                         )
                     }
                     Slider(
-                        value = warmth.toFloat(),
-                        onValueChange = { onParamsChanged(roomSize, stageWidth, it.toInt()) },
+                        value = draftWarmth.toFloat(),
+                        onValueChange = { draftWarmth = it.toInt() },
+                        onValueChangeFinished = {
+                            onParamsChanged(draftRoomSize, draftStageWidth, draftWarmth)
+                        },
                         valueRange = 0f..100f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.primary,

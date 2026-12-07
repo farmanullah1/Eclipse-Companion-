@@ -81,6 +81,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -105,6 +106,7 @@ import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -124,7 +126,7 @@ fun ErrorLogScreen(
     var selectedCause by rememberSaveable { mutableStateOf<ErrorLogCause?>(null) }
     var selectedStatus by rememberSaveable { mutableStateOf<ErrorLogStatus?>(null) }
     var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var showClearDialog by remember { mutableStateOf(false) }
+    var showClearDialog by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.acknowledgeCrashLogs()
@@ -132,18 +134,18 @@ fun ErrorLogScreen(
 
     val filteredLogs by remember(logs, searchQuery, selectedSeverity, selectedCause, selectedStatus) {
         derivedStateOf {
-            val q = searchQuery.trim().lowercase()
+            val q = searchQuery.trim().lowercase(Locale.US)
             logs.filter { entry ->
                 val matchesSeverity = selectedSeverity == null || entry.severity == selectedSeverity
                 val matchesCause = selectedCause == null || entry.cause == selectedCause
                 val matchesStatus = selectedStatus == null || entry.status == selectedStatus
                 val matchesQuery = q.isEmpty() ||
-                    entry.title.lowercase().contains(q) ||
-                    entry.message.lowercase().contains(q) ||
-                    entry.stackTrace.lowercase().contains(q) ||
-                    entry.contextSummary.lowercase().contains(q) ||
-                    entry.cause.label.lowercase().contains(q) ||
-                    entry.reproductionSteps.any { it.lowercase().contains(q) }
+                    entry.title.lowercase(Locale.US).contains(q) ||
+                    entry.message.lowercase(Locale.US).contains(q) ||
+                    entry.stackTrace.lowercase(Locale.US).contains(q) ||
+                    entry.contextSummary.lowercase(Locale.US).contains(q) ||
+                    entry.cause.label.lowercase(Locale.US).contains(q) ||
+                    entry.reproductionSteps.any { it.lowercase(Locale.US).contains(q) }
                 matchesSeverity && matchesCause && matchesStatus && matchesQuery
             }
         }
@@ -155,8 +157,8 @@ fun ErrorLogScreen(
     val warningCount = remember(logs) { logs.count { it.severity == ErrorLogSeverity.WARNING } }
     val resolvedCount = remember(logs) { logs.count { it.status == ErrorLogStatus.RESOLVED } }
 
-    val selectedEntry = remember(logs, filteredLogs, selectedEntryId) {
-        logs.firstOrNull { it.id == selectedEntryId } ?: filteredLogs.firstOrNull()
+    val selectedEntry = remember(filteredLogs, selectedEntryId) {
+        filteredLogs.firstOrNull { it.id == selectedEntryId } ?: filteredLogs.firstOrNull()
     }
 
     val exportJsonLauncher = rememberLauncherForActivityResult(
@@ -169,7 +171,7 @@ fun ErrorLogScreen(
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(payload.toByteArray(Charsets.UTF_8))
-                        }
+                        } ?: error("Unable to open destination file")
                         true
                     }.getOrDefault(false)
                 }
@@ -192,7 +194,7 @@ fun ErrorLogScreen(
                     runCatching {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(payload.toByteArray(Charsets.UTF_8))
-                        }
+                        } ?: error("Unable to open destination file")
                         true
                     }.getOrDefault(false)
                 }
@@ -379,7 +381,7 @@ fun ErrorLogScreen(
                                     selected = selectedStatus == st,
                                     onClick = { selectedStatus = if (selectedStatus == st) null else st },
                                     showCheckWhenSelected = true,
-                                    testTag = "error_filter_status_${st.name.lowercase()}"
+                                    testTag = "error_filter_status_${st.name.lowercase(Locale.US)}"
                                 )
                             }
                         }
@@ -398,7 +400,7 @@ fun ErrorLogScreen(
                                     selected = selectedSeverity == sev,
                                     onClick = { selectedSeverity = if (selectedSeverity == sev) null else sev },
                                     showCheckWhenSelected = true,
-                                    testTag = "error_filter_sev_${sev.name.lowercase()}"
+                                    testTag = "error_filter_sev_${sev.name.lowercase(Locale.US)}"
                                 )
                             }
                         }
@@ -417,7 +419,7 @@ fun ErrorLogScreen(
                                     selected = selectedCause == cause,
                                     onClick = { selectedCause = if (selectedCause == cause) null else cause },
                                     showCheckWhenSelected = true,
-                                    testTag = "error_filter_cause_${cause.name.lowercase()}"
+                                    testTag = "error_filter_cause_${cause.name.lowercase(Locale.US)}"
                                 )
                             }
                         }
@@ -669,11 +671,29 @@ fun ErrorLogScreen(
                 )
             },
             text = {
-                Text(
-                    text = stringResource(R.string.error_log_clear_dialog_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.error_log_clear_dialog_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (resolvedCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                showClearDialog = false
+                                viewModel.clearResolvedErrorLogs()
+                            },
+                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("error_log_confirm_clear_resolved")
+                        ) {
+                            Text("Clear Resolved ($resolvedCount)")
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -692,21 +712,8 @@ fun ErrorLogScreen(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (resolvedCount > 0) {
-                        TextButton(
-                            onClick = {
-                                showClearDialog = false
-                                viewModel.clearResolvedErrorLogs()
-                            },
-                            modifier = Modifier.testTag("error_log_confirm_clear_resolved")
-                        ) {
-                            Text("Clear Resolved ($resolvedCount)")
-                        }
-                    }
-                    TextButton(onClick = { showClearDialog = false }) {
-                        Text("Cancel")
-                    }
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Cancel")
                 }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -765,9 +772,8 @@ private fun ErrorLogEntryCard(
             EclipseStatusPill(
                 text = entry.status.label,
                 accentColor = if (entry.status == ErrorLogStatus.OPEN) sevAccent else MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier
-                    .clickable(role = Role.Button, onClick = onToggleStatus)
-                    .testTag("error_status_pill_${entry.id}")
+                onClick = onToggleStatus,
+                modifier = Modifier.testTag("error_status_pill_${entry.id}")
             )
         }
 
@@ -789,7 +795,7 @@ private fun ErrorLogEntryCard(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             EclipseStatusPill(
-                text = entry.severity.label.uppercase(),
+                text = entry.severity.label.uppercase(Locale.US),
                 accentColor = sevAccent,
                 mono = true
             )
@@ -846,7 +852,7 @@ private fun ErrorLogInspectorCard(
                 )
             }
             EclipseStatusPill(
-                text = entry.severity.label.uppercase(),
+                text = entry.severity.label.uppercase(Locale.US),
                 accentColor = sevAccent,
                 mono = true
             )
@@ -1116,7 +1122,9 @@ private fun InspectorMetadataRow(
             } else {
                 MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
             },
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

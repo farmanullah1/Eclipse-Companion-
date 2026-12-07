@@ -1,6 +1,7 @@
 package com.example.bluetooth.protocol
 
 import com.example.domain.ListeningMode
+import java.util.Locale
 import java.util.UUID
 
 object VerifiedEclipseProtocol {
@@ -144,10 +145,10 @@ object VerifiedEclipseProtocol {
      */
     fun parseListeningModeResponse(data: ByteArray?): ListeningMode? {
         if (data == null || data.isEmpty()) return null
-        // Case 1: JieLi RCSP response with header 0xFE, 0xDC, 0xBA
+        // Case 1: JieLi RCSP response with header 0xFE, 0xDC, 0xBA, opcode 0x07, sub-opcode 0x01
         if (data.size >= 8 && data[0] == 0xFE.toByte() && data[1] == 0xDC.toByte() && data[2] == 0xBA.toByte()) {
             val opcode = data[4].toInt() and 0xFF
-            if (opcode == 0x07 && data.size >= 9) {
+            if (opcode == 0x07 && data.size >= 9 && data[7] == 0x01.toByte()) {
                 return when (data[8].toInt() and 0xFF) {
                     0x01 -> ListeningMode.ANC
                     0x02 -> ListeningMode.TRANSPARENCY
@@ -157,7 +158,7 @@ object VerifiedEclipseProtocol {
             }
         }
         // Case 2: Vendor framed response [0xAA, 0x03, 0x01, modeByte, ...]
-        if (data.size >= 4 && data[0] == 0xAA.toByte() && data[1] == 0x03.toByte()) {
+        if (data.size >= 4 && data[0] == 0xAA.toByte() && data[1] == 0x03.toByte() && data[2] == 0x01.toByte()) {
             return when (data[3].toInt() and 0xFF) {
                 0x01 -> ListeningMode.ANC
                 0x02 -> ListeningMode.TRANSPARENCY
@@ -178,6 +179,6 @@ object VerifiedEclipseProtocol {
     }
 
     fun ByteArray.toHexString(): String {
-        return joinToString(" ") { String.format("%02X", it) }
+        return joinToString(" ") { String.format(Locale.US, "%02X", it) }
     }
 }

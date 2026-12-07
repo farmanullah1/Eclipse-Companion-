@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -115,6 +116,7 @@ import com.example.ui.screens.SpatialAudioScreen
 import com.example.ui.screens.TipsScreen
 import com.example.ui.screens.TouchSettingsScreen
 import com.example.ui.theme.AppearanceMode
+import com.example.ui.theme.LocalEclipseColors
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.isWithinDarkSchedule
 import com.example.viewmodel.AppScreen
@@ -232,37 +234,57 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(navController) {
                     viewModel.navCommands.collect { cmd ->
-                        when (cmd) {
-                            is NavCommand.Navigate -> {
-                                val currentRoute = navController.currentBackStackEntry?.destination?.route
-                                if (currentRoute != cmd.screen.name) {
-                                    navController.navigate(cmd.screen.name) {
-                                        launchSingleTop = true
+                        runCatching {
+                            when (cmd) {
+                                is NavCommand.Navigate -> {
+                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                    if (currentRoute != cmd.screen.name) {
+                                        navController.navigate(cmd.screen.name) {
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
-                            }
-                            is NavCommand.SwitchTopLevelTab -> {
-                                val startId = navController.graph.findStartDestination().id
-                                navController.navigate(cmd.screen.name) {
-                                    popUpTo(startId) {
-                                        saveState = true
+                                is NavCommand.SwitchTopLevelTab -> {
+                                    val startId = navController.graph.findStartDestination().id
+                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                    if (cmd.screen == AppScreen.HOME) {
+                                        if (currentRoute != AppScreen.HOME.name) {
+                                            if (!navController.popBackStack(AppScreen.HOME.name, inclusive = false)) {
+                                                navController.navigate(AppScreen.HOME.name) {
+                                                    popUpTo(startId) { inclusive = true }
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
+                                    } else if (currentRoute != cmd.screen.name) {
+                                        navController.navigate(cmd.screen.name) {
+                                            popUpTo(startId) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
-                            }
-                            is NavCommand.SwitchStudioTab -> {
-                                navController.navigate(cmd.screen.name) {
-                                    popUpTo(AppScreen.HOME.name) {
-                                        inclusive = false
+                                is NavCommand.SwitchStudioTab -> {
+                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                    if (currentRoute != cmd.screen.name) {
+                                        navController.navigate(cmd.screen.name) {
+                                            popUpTo(AppScreen.HOME.name) {
+                                                inclusive = false
+                                            }
+                                            launchSingleTop = true
+                                        }
                                     }
-                                    launchSingleTop = true
                                 }
-                            }
-                            NavCommand.PopBack -> {
-                                if (!navController.popBackStack()) {
-                                    navController.navigate(AppScreen.HOME.name) {
-                                        popUpTo(AppScreen.HOME.name) { inclusive = true }
+                                NavCommand.PopBack -> {
+                                    if (!navController.popBackStack()) {
+                                        if (navController.currentBackStackEntry?.destination?.route != AppScreen.HOME.name) {
+                                            navController.navigate(AppScreen.HOME.name) {
+                                                popUpTo(AppScreen.HOME.name) { inclusive = true }
+                                                launchSingleTop = true
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -273,12 +295,14 @@ class MainActivity : ComponentActivity() {
                 val deepLinkDest = pendingDeepLinkDestination.value
                 LaunchedEffect(deepLinkDest, navController) {
                     if (deepLinkDest != null) {
-                        val validRoute = AppScreen.entries.firstOrNull { it.name == deepLinkDest }?.name
-                        if (validRoute != null) {
-                            val startId = navController.graph.findStartDestination().id
-                            navController.navigate(validRoute) {
-                                popUpTo(startId) { inclusive = false }
-                                launchSingleTop = true
+                        runCatching {
+                            val validRoute = AppScreen.entries.firstOrNull { it.name == deepLinkDest }?.name
+                            if (validRoute != null) {
+                                val startId = navController.graph.findStartDestination().id
+                                navController.navigate(validRoute) {
+                                    popUpTo(startId) { inclusive = false }
+                                    launchSingleTop = true
+                                }
                             }
                         }
                         pendingDeepLinkDestination.value = null
@@ -333,6 +357,7 @@ class MainActivity : ComponentActivity() {
                                     .fillMaxSize()
                                     .padding(bottom = innerPadding.calculateBottomPadding())
                                     .statusBarsPadding()
+                                    .displayCutoutPadding()
                             ) {
                                 if (isWideScreen) {
                                     AppNavigationRail(
@@ -460,7 +485,11 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                         .clip(RoundedCornerShape(14.dp))
-                                        .border(1.dp, borderCol, RoundedCornerShape(14.dp)),
+                                        .border(
+                                            LocalEclipseColors.current.cardBorderWidth,
+                                            borderCol,
+                                            RoundedCornerShape(14.dp)
+                                        ),
                                     color = containerBg,
                                     tonalElevation = 4.dp,
                                     shadowElevation = 6.dp
@@ -617,7 +646,7 @@ fun AppBottomNavigationBar(
             .testTag("app_bottom_nav_bar")
     ) {
         HorizontalDivider(
-            thickness = 1.dp,
+            thickness = LocalEclipseColors.current.cardBorderWidth,
             color = MaterialTheme.colorScheme.outlineVariant
         )
         NavigationBar(

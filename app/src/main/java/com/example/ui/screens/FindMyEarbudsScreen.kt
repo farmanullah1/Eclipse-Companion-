@@ -50,6 +50,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.audio.ToolMode
 import com.example.domain.ConnectionPhase
@@ -75,16 +77,24 @@ fun FindMyEarbudsScreen(
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
 
-    val infiniteTransition = rememberInfiniteTransition(label = "radar")
-    val pulseProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "radar_ring"
-    )
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val shouldAnimateRadar = (isChirping || connectionState.phase == ConnectionPhase.READY) &&
+        lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val pulseProgress = if (shouldAnimateRadar) {
+        val infiniteTransition = rememberInfiniteTransition(label = "radar")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "radar_ring"
+        )
+        animated
+    } else {
+        0f
+    }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_find_earbuds),

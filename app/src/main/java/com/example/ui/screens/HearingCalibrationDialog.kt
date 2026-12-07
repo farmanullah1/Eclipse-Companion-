@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Hearing
@@ -40,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalEclipseColors
 
 /**
  * Step-by-step Interactive Hearing Calibration Wizard.
@@ -64,10 +68,11 @@ fun HearingCalibrationDialog(
     onUpdateToneAmplitude: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
     val testFrequencies = remember { listOf(250, 500, 1000, 2000, 4000, 8000) }
-    var currentStepIndex by remember { mutableIntStateOf(0) }
-    var toneAmplitude by remember { mutableFloatStateOf(0.12f) } // 0.02f to 0.40f
+    var currentStepIndex by rememberSaveable { mutableIntStateOf(0) }
+    var toneAmplitude by rememberSaveable { mutableFloatStateOf(0.12f) } // 0.02f to 0.40f
     var isPlayingTone by remember { mutableStateOf(false) }
 
     // Map of frequency to detected threshold amplitude
@@ -124,7 +129,9 @@ fun HearingCalibrationDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Progress Bar
@@ -145,7 +152,7 @@ fun HearingCalibrationDialog(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(
                         modifier = Modifier

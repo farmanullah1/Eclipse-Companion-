@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -282,7 +283,12 @@ fun CallVoiceStudioScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
@@ -293,7 +299,9 @@ fun CallVoiceStudioScreen(
                             Text(
                                 text = stringResource(R.string.call_mic_meter_label),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -306,7 +314,7 @@ fun CallVoiceStudioScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(MaterialTheme.colorScheme.errorContainer)
-                                        .border(1.dp, MaterialTheme.colorScheme.error, RoundedCornerShape(6.dp))
+                                        .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.error, RoundedCornerShape(6.dp))
                                         .padding(horizontal = 6.dp, vertical = 2.dp)
                                         .testTag("call_mic_clipping_badge")
                                 ) {
@@ -397,7 +405,7 @@ fun CallVoiceStudioScreen(
                             contentColor = if (isTesting) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                     ) {
                         Icon(
                             imageVector = if (isTesting) Icons.Default.Stop else Icons.Default.Mic,

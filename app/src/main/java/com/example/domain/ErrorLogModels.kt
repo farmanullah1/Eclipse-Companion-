@@ -377,15 +377,22 @@ object ErrorLogCodec {
         }
     }
 
+    private val isoFormatter: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
+
+    private val readableFormatter: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
+
     fun formatIsoTimestamp(epochMs: Long): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date(epochMs))
+        return isoFormatter.get()?.format(Date(epochMs)).orEmpty()
     }
 
     fun formatReadableTimestamp(epochMs: Long): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        return sdf.format(Date(epochMs))
+        return readableFormatter.get()?.format(Date(epochMs)).orEmpty()
     }
 
     private fun StringBuilder.appendEntriesArrayJson(entries: List<ErrorLogEntry>, indent: String) {

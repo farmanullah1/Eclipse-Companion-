@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,6 +72,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +104,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.R
 import com.example.domain.EqBand
 import com.example.domain.EqPresetCategory
@@ -118,6 +123,7 @@ import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.random.Random
 
 private enum class EqStudioCategoryFilter(val label: String) {
@@ -145,7 +151,7 @@ fun EqualizerScreen(
     val virtualizerLevel by viewModel.virtualizerLevel.collectAsState()
     val eqImportError by viewModel.eqImportError.collectAsState()
 
-    var showHearingWizard by remember { mutableStateOf(false) }
+    var showHearingWizard by rememberSaveable { mutableStateOf(false) }
 
     EqualizerScreenContent(
         activeProfile = activeProfile,
@@ -252,19 +258,19 @@ fun EqualizerScreenContent(
     val clipboardManager = LocalClipboardManager.current
     val eclipseColors = LocalEclipseColors.current
 
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var showExportDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var customPresetName by remember { mutableStateOf("") }
-    var saveDialogError by remember { mutableStateOf<String?>(null) }
-    var renamePresetText by remember { mutableStateOf("") }
-    var renameDialogError by remember { mutableStateOf<String?>(null) }
-    var presetSearchQuery by remember { mutableStateOf("") }
-    var selectedCategoryFilter by remember { mutableStateOf(EqStudioCategoryFilter.ALL) }
-    var exportedJsonText by remember { mutableStateOf("") }
-    var importJsonText by remember { mutableStateOf("") }
-    var localImportError by remember { mutableStateOf<String?>(null) }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var showRenameDialog by rememberSaveable { mutableStateOf(false) }
+    var showExportDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var customPresetName by rememberSaveable { mutableStateOf("") }
+    var saveDialogError by rememberSaveable { mutableStateOf<String?>(null) }
+    var renamePresetText by rememberSaveable { mutableStateOf("") }
+    var renameDialogError by rememberSaveable { mutableStateOf<String?>(null) }
+    var presetSearchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf(EqStudioCategoryFilter.ALL) }
+    var exportedJsonText by rememberSaveable { mutableStateOf("") }
+    var importJsonText by rememberSaveable { mutableStateOf("") }
+    var localImportError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filteredSavedProfiles = remember(savedProfiles, presetSearchQuery, selectedCategoryFilter) {
         val q = presetSearchQuery.trim()
@@ -281,16 +287,21 @@ fun EqualizerScreenContent(
     }
 
     val spectrumLevels = remember { mutableStateListOf(0.2f, 0.25f, 0.3f, 0.35f, 0.4f, 0.38f, 0.32f, 0.28f, 0.24f, 0.2f) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentBands by rememberUpdatedState(activeProfile.bands)
 
-    LaunchedEffect(activeProfile.bands) {
-        while (true) {
-            delay(45)
-            for (i in 0 until minOf(10, activeProfile.bands.size)) {
-                val bandGain = activeProfile.bands[i].gainDb
-                val base = ((bandGain + 12f) / 24f) * 0.45f + 0.15f
-                val jitter = (Random.nextFloat() * 0.28f)
-                val target = (base + jitter).coerceIn(0.08f, 0.98f)
-                spectrumLevels[i] = spectrumLevels[i] * 0.6f + target * 0.4f
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(45)
+                val bandsSnapshot = currentBands
+                for (i in 0 until minOf(10, bandsSnapshot.size)) {
+                    val bandGain = bandsSnapshot[i].gainDb
+                    val base = ((bandGain + 12f) / 24f) * 0.45f + 0.15f
+                    val jitter = (Random.nextFloat() * 0.28f)
+                    val target = (base + jitter).coerceIn(0.08f, 0.98f)
+                    spectrumLevels[i] = spectrumLevels[i] * 0.6f + target * 0.4f
+                }
             }
         }
     }
@@ -353,7 +364,7 @@ fun EqualizerScreenContent(
                         virtualizerLevel = virtualizerLevel,
                         onSetBassBoost = onSetBassBoost,
                         onSetVirtualizer = onSetVirtualizer,
-                        compact = true
+                        compact = false
                     )
 
                     if (onOpenHearingWizard != null) {
@@ -391,8 +402,11 @@ fun EqualizerScreenContent(
                     border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -647,7 +661,7 @@ fun EqualizerScreenContent(
                                         selected = selectedCategoryFilter == cat,
                                         onClick = { selectedCategoryFilter = cat },
                                         showCheckWhenSelected = true,
-                                        testTag = "eq_studio_filter_${cat.name.lowercase()}"
+                                        testTag = "eq_studio_filter_${cat.name.lowercase(Locale.US)}"
                                     )
                                 }
                             }
@@ -669,64 +683,138 @@ fun EqualizerScreenContent(
                             }
 
                             if (onDuplicateProfile != null || (activeProfile.isUserEditable && (onRenameProfile != null || onDeleteProfile != null))) {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-                                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-                                ) {
-                                    if (onDuplicateProfile != null) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onDuplicateProfile(activeProfile)
-                                            },
-                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    if (maxWidth >= 320.dp) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
                                         ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(stringResource(R.string.eq_duplicate), style = MaterialTheme.typography.labelMedium)
+                                            if (onDuplicateProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onDuplicateProfile(activeProfile)
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.eq_duplicate),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (activeProfile.isUserEditable && onRenameProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        renamePresetText = activeProfile.name
+                                                        renameDialogError = null
+                                                        showRenameDialog = true
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = stringResource(R.string.eq_rename),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            if (activeProfile.isUserEditable && onDeleteProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onDeleteProfile(activeProfile.id)
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    modifier = Modifier
+                                                        .weight(0.95f)
+                                                        .heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "Delete",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
-                                    }
-                                    if (activeProfile.isUserEditable && onRenameProfile != null) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                renamePresetText = activeProfile.name
-                                                renameDialogError = null
-                                                showRenameDialog = true
-                                            },
-                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
+                                    } else {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                                            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
                                         ) {
-                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(stringResource(R.string.eq_rename), style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                    if (activeProfile.isUserEditable && onDeleteProfile != null) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                onDeleteProfile(activeProfile.id)
-                                            },
-                                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                            modifier = Modifier
-                                                .weight(0.85f)
-                                                .heightIn(min = 48.dp)
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Delete", style = MaterialTheme.typography.labelMedium)
+                                            if (onDuplicateProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onDuplicateProfile(activeProfile)
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(stringResource(R.string.eq_duplicate), style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                            if (activeProfile.isUserEditable && onRenameProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        renamePresetText = activeProfile.name
+                                                        renameDialogError = null
+                                                        showRenameDialog = true
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(stringResource(R.string.eq_rename), style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                            if (activeProfile.isUserEditable && onDeleteProfile != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onDeleteProfile(activeProfile.id)
+                                                    },
+                                                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Delete", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -838,7 +926,7 @@ fun EqualizerScreenContent(
                             .height(140.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(eclipseColors.codeSurface)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                             .verticalScroll(rememberScrollState())
                             .padding(8.dp)
                     ) {
@@ -1166,13 +1254,15 @@ private fun AudioEnhancementsCard(
                 }
 
                 if (bassBoostEnabled && !compact) {
+                    var draftBassLevel by remember(bassBoostLevel) { mutableFloatStateOf(bassBoostLevel.toFloat()) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Slider(
-                            value = bassBoostLevel.toFloat(),
-                            onValueChange = { onSetBassBoost(true, it.toInt()) },
+                            value = draftBassLevel,
+                            onValueChange = { draftBassLevel = it },
+                            onValueChangeFinished = { onSetBassBoost(true, draftBassLevel.toInt()) },
                             valueRange = 0f..100f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -1182,7 +1272,7 @@ private fun AudioEnhancementsCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "$bassBoostLevel%",
+                            text = "${draftBassLevel.toInt()}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1220,13 +1310,15 @@ private fun AudioEnhancementsCard(
                 }
 
                 if (virtualizerEnabled && !compact) {
+                    var draftVirtualizerLevel by remember(virtualizerLevel) { mutableFloatStateOf(virtualizerLevel.toFloat()) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Slider(
-                            value = virtualizerLevel.toFloat(),
-                            onValueChange = { onSetVirtualizer(true, it.toInt()) },
+                            value = draftVirtualizerLevel,
+                            onValueChange = { draftVirtualizerLevel = it },
+                            onValueChangeFinished = { onSetVirtualizer(true, draftVirtualizerLevel.toInt()) },
                             valueRange = 0f..100f,
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
@@ -1236,7 +1328,7 @@ private fun AudioEnhancementsCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "$virtualizerLevel%",
+                            text = "${draftVirtualizerLevel.toInt()}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1254,6 +1346,7 @@ private fun PresetControlRow(
     onExport: () -> Unit,
     onImport: () -> Unit
 ) {
+    val eclipseColors = LocalEclipseColors.current
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -1288,7 +1381,7 @@ private fun PresetControlRow(
                 .heightIn(min = 48.dp)
                 .testTag("export_preset_button"),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
             shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
         ) {
             Icon(
@@ -1312,7 +1405,7 @@ private fun PresetControlRow(
                 .heightIn(min = 48.dp)
                 .testTag("import_preset_button"),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
             shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
         ) {
             Icon(
@@ -1342,14 +1435,18 @@ fun TenBandSliderLayout(
 ) {
     BoxWithConstraints(modifier = modifier) {
         val totalWidth = maxWidth
-        val sliderWidth: Dp = (totalWidth / 10).coerceIn(28.dp, 46.dp)
+        val bandCount = bands.size.coerceAtLeast(1)
+        val minBandWidth = if (isLandscape) 44.dp else 48.dp
+        val sliderWidth: Dp = maxOf(minBandWidth, totalWidth / bandCount)
+        val needsScroll = totalWidth < (minBandWidth * bandCount)
         val containerHeight = if (isLandscape) 215.dp else 270.dp
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(containerHeight),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .height(containerHeight)
+                .then(if (needsScroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+            horizontalArrangement = if (needsScroll) Arrangement.spacedBy(2.dp) else Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             bands.forEachIndexed { index, band ->
@@ -1383,7 +1480,7 @@ fun EqBandVerticalSlider(
     var dragGain by remember(band.centerHz) { mutableFloatStateOf(band.gainDb) }
 
     val bandDescription = "${band.displayFrequency} band"
-    val gainDescription = String.format("%.1f dB", band.gainDb)
+    val gainDescription = String.format(Locale.US, "%.1f dB", band.gainDb)
 
     Column(
         modifier = modifier
@@ -1438,8 +1535,8 @@ fun EqBandVerticalSlider(
         }
 
         val gainText = when {
-            band.gainDb > 0 -> "+${String.format("%.1f", band.gainDb)}"
-            band.gainDb < 0 -> String.format("%.1f", band.gainDb)
+            band.gainDb > 0 -> "+${String.format(Locale.US, "%.1f", band.gainDb)}"
+            band.gainDb < 0 -> String.format(Locale.US, "%.1f", band.gainDb)
             else -> "0.0"
         }
 
@@ -1459,7 +1556,7 @@ fun EqBandVerticalSlider(
 
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .fillMaxWidth()
                 .height(trackHeightDp)
                 .onSizeChanged { componentHeightPx = it.height.toFloat() }
                 .pointerInput(band.centerHz) {
@@ -1615,7 +1712,7 @@ fun FrequencyResponseSpline(
 
         if (bands.isEmpty()) return@Canvas
 
-        val stepX = width / (bands.size - 1)
+        val stepX = if (bands.size > 1) width / (bands.size - 1) else width
 
         if (spectrumLevels.isNotEmpty()) {
             val barWidth = (width / bands.size) * 0.55f

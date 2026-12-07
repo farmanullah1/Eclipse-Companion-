@@ -58,6 +58,8 @@ import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSegmentedTabs
 import com.example.ui.components.EclipseSpacing
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -74,16 +76,22 @@ fun SoundToolsScreen(
     val isRunning = currentMode == ToolMode.CLEAN_DUST || currentMode == ToolMode.DRAIN_MOISTURE
     val haptic = LocalHapticFeedback.current
 
-    val infiniteTransition = rememberInfiniteTransition(label = "acoustic_pulse")
-    val pulsePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulse_ring"
-    )
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val pulsePhase = if (isRunning && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        val infiniteTransition = rememberInfiniteTransition(label = "acoustic_pulse")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulse_ring"
+        )
+        animated
+    } else {
+        0f
+    }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_sound_tools),

@@ -19,10 +19,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -35,8 +39,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,11 +81,13 @@ import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,12 +96,13 @@ fun TouchSettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val draftSettings by viewModel.draftTouchSettings.collectAsState()
-    var selectedSide by remember { mutableStateOf(EarbudSide.LEFT) }
+    var selectedSide by rememberSaveable { mutableStateOf(EarbudSide.LEFT) }
+    val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
 
     val activeConfig = if (selectedSide == EarbudSide.LEFT) draftSettings.leftConfig else draftSettings.rightConfig
 
-    var selectedGestureForEdit by remember { mutableStateOf<TouchGesture?>(null) }
+    var selectedGestureForEdit by rememberSaveable { mutableStateOf<TouchGesture?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coroutineScope = rememberCoroutineScope()
 
@@ -185,7 +191,7 @@ fun TouchSettingsScreen(
                                 selected = isMatch,
                                 onClick = { viewModel.applyTouchBundle(bundle) },
                                 showCheckWhenSelected = true,
-                                testTag = "touch_bundle_${bundle.name.lowercase()}"
+                                testTag = "touch_bundle_${bundle.name.lowercase(Locale.US)}"
                             )
                         }
                     }
@@ -232,7 +238,7 @@ fun TouchSettingsScreen(
                             .heightIn(min = 84.dp)
                             .clip(RoundedCornerShape(EclipseSpacing.ControlRadius))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
+                            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
                             .pointerInput(selectedSide, activeConfig) {
                                 val scheduleClear = {
                                     simulatorClearJob?.cancel()
@@ -418,6 +424,7 @@ fun TouchSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
                 Text(
@@ -446,7 +453,7 @@ fun TouchSettingsScreen(
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .border(
-                                    if (isSelected) 1.5.dp else 1.dp,
+                                    if (isSelected) maxOf(1.5.dp, eclipseColors.cardBorderWidth) else eclipseColors.cardBorderWidth,
                                     if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                     RoundedCornerShape(EclipseSpacing.ControlRadius)
                                 )
@@ -521,6 +528,7 @@ private fun EarbudSideCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val eclipseColors = LocalEclipseColors.current
     val borderColor by animateColorAsState(
         targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -537,7 +545,11 @@ private fun EarbudSideCard(
             .heightIn(min = 120.dp)
             .clip(RoundedCornerShape(EclipseSpacing.CardRadius))
             .background(bgColor)
-            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(EclipseSpacing.CardRadius))
+            .border(
+                if (isSelected) maxOf(1.5.dp, eclipseColors.cardBorderWidth) else eclipseColors.cardBorderWidth,
+                borderColor,
+                RoundedCornerShape(EclipseSpacing.CardRadius)
+            )
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { selected = isSelected }
             .padding(12.dp),
@@ -589,13 +601,14 @@ private fun GestureRowItem(
     currentAction: TouchAction,
     onClick: () -> Unit
 ) {
+    val eclipseColors = LocalEclipseColors.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(EclipseSpacing.ControlRadius))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
+            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
@@ -673,8 +686,8 @@ private fun getActionIcon(action: TouchAction): ImageVector {
         TouchAction.PLAY_PAUSE -> Icons.Default.PlayArrow
         TouchAction.NEXT_TRACK -> Icons.Default.FastForward
         TouchAction.PREVIOUS_TRACK -> Icons.Default.FastRewind
-        TouchAction.VOLUME_UP -> Icons.Default.VolumeUp
-        TouchAction.VOLUME_DOWN -> Icons.Default.VolumeDown
+        TouchAction.VOLUME_UP -> Icons.AutoMirrored.Filled.VolumeUp
+        TouchAction.VOLUME_DOWN -> Icons.AutoMirrored.Filled.VolumeDown
         TouchAction.VOICE_ASSISTANT -> Icons.Default.Mic
         TouchAction.GAMING_MODE -> Icons.Default.SportsEsports
     }

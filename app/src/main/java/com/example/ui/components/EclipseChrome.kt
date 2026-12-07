@@ -734,37 +734,54 @@ fun EclipseStatusPill(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     icon: ImageVector? = null,
     mono: Boolean = false,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalEclipseColors.current
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(containerColor)
-            .border(ext.cardBorderWidth, borderColor, RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(13.dp)
+    val pillBody: @Composable (Modifier) -> Unit = { bodyModifier ->
+        Row(
+            modifier = bodyModifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(containerColor)
+                .border(ext.cardBorderWidth, borderColor, RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = if (mono) {
+                    MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
+                } else {
+                    MaterialTheme.typography.labelSmall
+                },
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Text(
-            text = text,
-            style = if (mono) {
-                MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
-            } else {
-                MaterialTheme.typography.labelSmall
-            },
-            color = accentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    }
+
+    if (onClick != null) {
+        Box(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            pillBody(Modifier)
+        }
+    } else {
+        pillBody(modifier)
     }
 }
 
@@ -796,9 +813,8 @@ fun EclipseCodecBadge(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         borderColor = MaterialTheme.colorScheme.outlineVariant,
         mono = true,
-        modifier = modifier.let { m ->
-            if (onClick != null) m.clickable(role = Role.Button, onClick = onClick) else m
-        }
+        onClick = onClick,
+        modifier = modifier
     )
 }
 

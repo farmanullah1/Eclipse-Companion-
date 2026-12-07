@@ -2,9 +2,11 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -40,13 +42,26 @@ import com.example.ui.theme.AppThemeOption
 import com.example.ui.theme.AppearanceMode
 import com.example.ui.theme.EarbudFinish
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import androidx.datastore.preferences.core.longPreferencesKey
+import java.io.IOException
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "eclipse_companion_prefs")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "eclipse_companion_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class LocalSettingsRepository(private val context: Context) : SettingsRepository {
+
+    private val safeDataStoreData: Flow<Preferences> = context.dataStore.data.catch { exception ->
+        if (exception is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw exception
+        }
+    }
 
     private object Keys {
         val PREFERRED_MODE = stringPreferencesKey("pref_listening_mode")
@@ -99,13 +114,13 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         val HEARING_ASSIST_EQ_SYNC = booleanPreferencesKey("pref_hearing_assist_eq_sync")
     }
 
-    override val preferredListeningMode: Flow<ListeningMode?> = context.dataStore.data.map { prefs ->
+    override val preferredListeningMode: Flow<ListeningMode?> = safeDataStoreData.map { prefs ->
         prefs[Keys.PREFERRED_MODE]?.let { modeStr ->
             try { ListeningMode.valueOf(modeStr) } catch (_: Exception) { null }
         }
     }
 
-    override val darkThemeEnabled: Flow<Boolean?> = context.dataStore.data.map { prefs ->
+    override val darkThemeEnabled: Flow<Boolean?> = safeDataStoreData.map { prefs ->
         when (prefs[Keys.DARK_THEME]) {
             "true" -> true
             "false" -> false
@@ -113,7 +128,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val appearanceMode: Flow<AppearanceMode> = context.dataStore.data.map { prefs ->
+    override val appearanceMode: Flow<AppearanceMode> = safeDataStoreData.map { prefs ->
         when (prefs[Keys.DARK_THEME]) {
             "true" -> AppearanceMode.DARK
             "false" -> AppearanceMode.LIGHT
@@ -121,7 +136,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val appTheme: Flow<AppThemeOption> = context.dataStore.data.map { prefs ->
+    override val appTheme: Flow<AppThemeOption> = safeDataStoreData.map { prefs ->
         val saved = prefs[Keys.APP_THEME]
         if (saved != null) {
             try { AppThemeOption.valueOf(saved) } catch (_: Exception) { AppThemeOption.OBSIDIAN }
@@ -130,15 +145,15 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val amoledDarkEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val amoledDarkEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.AMOLED_DARK] ?: false
     }
 
-    override val dynamicColorEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val dynamicColorEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.DYNAMIC_COLOR] ?: false
     }
 
-    override val earbudFinish: Flow<EarbudFinish> = context.dataStore.data.map { prefs ->
+    override val earbudFinish: Flow<EarbudFinish> = safeDataStoreData.map { prefs ->
         val saved = prefs[Keys.EARBUD_FINISH]
         if (saved != null) {
             try { EarbudFinish.valueOf(saved) } catch (_: Exception) { EarbudFinish.AUTO }
@@ -147,23 +162,23 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val darkScheduleEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val darkScheduleEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.DARK_SCHEDULE_ENABLED] ?: false
     }
 
-    override val darkScheduleStartHour: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val darkScheduleStartHour: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.DARK_SCHEDULE_START] ?: 20).coerceIn(0, 23)
     }
 
-    override val darkScheduleEndHour: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val darkScheduleEndHour: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.DARK_SCHEDULE_END] ?: 7).coerceIn(0, 23)
     }
 
-    override val highContrastEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val highContrastEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.HIGH_CONTRAST] ?: false
     }
 
-    override val fontScalePreference: Flow<FontScalePreference> = context.dataStore.data.map { prefs ->
+    override val fontScalePreference: Flow<FontScalePreference> = safeDataStoreData.map { prefs ->
         val raw = prefs[Keys.FONT_SCALE]
         if (raw != null) {
             try { FontScalePreference.valueOf(raw) } catch (_: Exception) { FontScalePreference.STANDARD }
@@ -172,11 +187,11 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val quickStartDismissed: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val quickStartDismissed: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.QUICK_START_DISMISSED] ?: false
     }
 
-    override val onboardingState: Flow<OnboardingChecklistState> = context.dataStore.data.map { prefs ->
+    override val onboardingState: Flow<OnboardingChecklistState> = safeDataStoreData.map { prefs ->
         val rawSteps = prefs[Keys.ONBOARDING_STEPS_JSON]
         val steps = if (!rawSteps.isNullOrBlank()) {
             deserializeStringSet(rawSteps)
@@ -192,7 +207,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         )
     }
 
-    override val automationRules: Flow<List<ProfileAutomationRule>> = context.dataStore.data.map { prefs ->
+    override val automationRules: Flow<List<ProfileAutomationRule>> = safeDataStoreData.map { prefs ->
         val raw = prefs[Keys.AUTOMATION_RULES_JSON]
         if (!raw.isNullOrBlank()) {
             deserializeAutomationRules(raw)
@@ -201,40 +216,40 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val linkStabilityGuardEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val linkStabilityGuardEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.LINK_STABILITY_GUARD] ?: true
     }
 
-    override val channelBalance: Flow<Float> = context.dataStore.data.map { prefs ->
+    override val channelBalance: Flow<Float> = safeDataStoreData.map { prefs ->
         (prefs[Keys.CHANNEL_BALANCE] ?: 0.0f).coerceIn(-1.0f, 1.0f)
     }
 
-    override val careTaskTimestamps: Flow<Map<String, Long>> = context.dataStore.data.map { prefs ->
+    override val careTaskTimestamps: Flow<Map<String, Long>> = safeDataStoreData.map { prefs ->
         val raw = prefs[Keys.CARE_TIMESTAMPS_JSON]
         if (raw.isNullOrBlank()) emptyMap() else deserializeCareTimestamps(raw)
     }
 
-    override val activeAudioSceneId: Flow<String?> = context.dataStore.data.map { prefs ->
+    override val activeAudioSceneId: Flow<String?> = safeDataStoreData.map { prefs ->
         prefs[Keys.ACTIVE_SCENE_ID]
     }
 
-    override val lowBatteryWarningThreshold: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val lowBatteryWarningThreshold: Flow<Int> = safeDataStoreData.map { prefs ->
         prefs[Keys.LOW_BATTERY_THRESHOLD] ?: 20
     }
 
-    override val lastConnectedDeviceAddress: Flow<String?> = context.dataStore.data.map { prefs ->
+    override val lastConnectedDeviceAddress: Flow<String?> = safeDataStoreData.map { prefs ->
         prefs[Keys.LAST_DEVICE_ADDRESS]
     }
 
-    override val lastConnectedDeviceName: Flow<String?> = context.dataStore.data.map { prefs ->
+    override val lastConnectedDeviceName: Flow<String?> = safeDataStoreData.map { prefs ->
         prefs[Keys.LAST_DEVICE_NAME]
     }
 
-    override val activeEqProfileId: Flow<String> = context.dataStore.data.map { prefs ->
+    override val activeEqProfileId: Flow<String> = safeDataStoreData.map { prefs ->
         prefs[Keys.ACTIVE_EQ_ID] ?: "mood_default"
     }
 
-    override val savedEqProfiles: Flow<List<EqProfile>> = context.dataStore.data.map { prefs ->
+    override val savedEqProfiles: Flow<List<EqProfile>> = safeDataStoreData.map { prefs ->
         val customJson = prefs[Keys.CUSTOM_EQ_JSON]
         val customProfiles = if (!customJson.isNullOrBlank()) {
             deserializeCustomEqProfiles(customJson)
@@ -244,7 +259,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         EqProfile.OFFICIAL_MOOD_PRESETS + EqProfile.OFFICIAL_ARTIST_PRESETS + customProfiles
     }
 
-    override val savedTouchSettings: Flow<DeviceTouchSettings> = context.dataStore.data.map { prefs ->
+    override val savedTouchSettings: Flow<DeviceTouchSettings> = safeDataStoreData.map { prefs ->
         val json = prefs[Keys.TOUCH_SETTINGS_JSON]
         if (!json.isNullOrBlank()) {
             deserializeTouchSettings(json)
@@ -253,40 +268,40 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val gamingModeEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val gamingModeEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.GAMING_MODE] ?: false
     }
 
-    override val ancStrengthPercent: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val ancStrengthPercent: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.ANC_STRENGTH] ?: 85).coerceIn(25, 100)
     }
 
-    override val windNoiseReductionEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val windNoiseReductionEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.WIND_REDUCTION] ?: false
     }
 
-    override val chargeCycleCount: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val chargeCycleCount: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.CHARGE_CYCLES] ?: 14).coerceAtLeast(0)
     }
 
-    override val smartChargeGuardEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val smartChargeGuardEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.SMART_CHARGE_GUARD] ?: true
     }
 
-    override val sleepAutoFadeEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val sleepAutoFadeEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.SLEEP_AUTO_FADE] ?: true
     }
 
-    override val callVoicePresetName: Flow<String> = context.dataStore.data.map { prefs ->
+    override val callVoicePresetName: Flow<String> = safeDataStoreData.map { prefs ->
         prefs[Keys.CALL_VOICE_PRESET] ?: com.example.domain.CallVoicePreset.CRISP_VOICE.name
     }
 
-    override val deviceProfiles: Flow<Map<String, DeviceAcousticProfile>> = context.dataStore.data.map { prefs ->
+    override val deviceProfiles: Flow<Map<String, DeviceAcousticProfile>> = safeDataStoreData.map { prefs ->
         val raw = prefs[Keys.DEVICE_PROFILES_JSON]
         if (!raw.isNullOrBlank()) deserializeDeviceProfiles(raw) else emptyMap()
     }
 
-    override val dailyDoseLedger: Flow<DailyDoseLedger> = context.dataStore.data.map { prefs ->
+    override val dailyDoseLedger: Flow<DailyDoseLedger> = safeDataStoreData.map { prefs ->
         val raw = prefs[Keys.DAILY_DOSE_JSON]
         val today = DailyDoseAccumulator.currentEpochDay()
         val parsed = if (!raw.isNullOrBlank()) deserializeDailyDoseLedger(raw) else null
@@ -303,47 +318,47 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
         }
     }
 
-    override val bassBoostEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val bassBoostEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.BASS_BOOST_ENABLED] ?: false
     }
 
-    override val bassBoostLevel: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val bassBoostLevel: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.BASS_BOOST_LEVEL] ?: 50).coerceIn(0, 100)
     }
 
-    override val virtualizerEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val virtualizerEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.VIRTUALIZER_ENABLED] ?: false
     }
 
-    override val virtualizerLevel: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val virtualizerLevel: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.VIRTUALIZER_LEVEL] ?: 50).coerceIn(0, 100)
     }
 
-    override val spatialAudioEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val spatialAudioEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.SPATIAL_AUDIO_ENABLED] ?: false
     }
 
-    override val spatialRoomSize: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val spatialRoomSize: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.SPATIAL_ROOM_SIZE] ?: 50).coerceIn(10, 100)
     }
 
-    override val spatialWidth: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val spatialWidth: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.SPATIAL_WIDTH] ?: 65).coerceIn(10, 100)
     }
 
-    override val spatialWarmth: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val spatialWarmth: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.SPATIAL_WARMTH] ?: 40).coerceIn(0, 100)
     }
 
-    override val autoReconnectOnLaunch: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val autoReconnectOnLaunch: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.AUTO_RECONNECT_ON_LAUNCH] ?: false
     }
 
-    override val pendingChargePercent: Flow<Int> = context.dataStore.data.map { prefs ->
+    override val pendingChargePercent: Flow<Int> = safeDataStoreData.map { prefs ->
         (prefs[Keys.PENDING_CHARGE_PERCENT] ?: 0).coerceIn(0, 99)
     }
 
-    override val hearingAssistEqSyncEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
+    override val hearingAssistEqSyncEnabled: Flow<Boolean> = safeDataStoreData.map { prefs ->
         prefs[Keys.HEARING_ASSIST_EQ_SYNC] ?: false
     }
 
@@ -668,7 +683,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
 
     override suspend fun getDeviceProfile(address: String): DeviceAcousticProfile? {
         val normKey = DeviceAcousticProfile.normalizeAddress(address) ?: return null
-        val prefs = context.dataStore.data.first()
+        val prefs = safeDataStoreData.first()
         val raw = prefs[Keys.DEVICE_PROFILES_JSON] ?: return null
         return deserializeDeviceProfiles(raw)[normKey]
     }
@@ -687,7 +702,7 @@ class LocalSettingsRepository(private val context: Context) : SettingsRepository
     }
 
     override suspend fun exportFullBackupSnapshot(): FullBackupPayload {
-        val prefs = context.dataStore.data.first()
+        val prefs = safeDataStoreData.first()
         val customJson = prefs[Keys.CUSTOM_EQ_JSON]
         val customEq = if (!customJson.isNullOrBlank()) {
             deserializeCustomEqProfiles(customJson)

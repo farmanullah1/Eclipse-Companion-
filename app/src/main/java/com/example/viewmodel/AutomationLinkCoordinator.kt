@@ -11,6 +11,7 @@ import com.example.domain.ProfileAutomationRule
 import com.example.domain.SignalQualityCalculator
 import com.example.domain.SignalQualityState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+private data class LinkMetrics(
+    val rssi: Int?,
+    val dropoutCount: Int,
+    val recoveryCount: Int,
+    val isRecovering: Boolean
+)
 
 /**
  * Coordinates Link Stability Guard state, RSSI signal quality derivation,
@@ -42,6 +50,7 @@ class AutomationLinkCoordinator(
 
     private val _isLinkRecovering = MutableStateFlow(false)
     private val _linkRecoveryCount = MutableStateFlow(0)
+    private var recoveryJob: Job? = null
 
     var manualRuleOverrideUntilMs: Long = 0L
     var lastAppliedAutomationRuleId: String? = null
@@ -73,16 +82,23 @@ class AutomationLinkCoordinator(
             bluetoothRepository.linkDropoutsCount,
             _linkRecoveryCount,
             _isLinkRecovering
-        ) { rssi, drops, recoveries, recovering -> listOf(rssi, drops, recoveries, recovering) }
+        ) { rssi, drops, recoveries, recovering ->
+            LinkMetrics(
+                rssi = rssi,
+                dropoutCount = drops,
+                recoveryCount = recoveries,
+                isRecovering = recovering
+            )
+        }
     ) { (guard, connected, virtual), metrics ->
         LinkStabilityEvaluator.evaluate(
             guardEnabled = guard,
             isConnected = connected,
             isVirtualDemo = virtual,
-            rssiDbm = metrics[0] as? Int,
-            dropoutCount = metrics[1] as Int,
-            recoveryCount = metrics[2] as Int,
-            isRecovering = metrics[3] as Boolean
+            rssiDbm = metrics.rssi,
+            dropoutCount = metrics.dropoutCount,
+            recoveryCount = metrics.recoveryCount,
+            isRecovering = metrics.isRecovering
         )
     }.stateIn(
         scope,
@@ -161,13 +177,17 @@ class AutomationLinkCoordinator(
         targetDeviceId: String,
         onBeforeReconnect: () -> Unit
     ) {
-        scope.launch {
+        if (recoveryJob?.isActive == true) return
+        recoveryJob = scope.launch {
             _isLinkRecovering.value = true
-            _linkRecoveryCount.value = _linkRecoveryCount.value + 1
-            onBeforeReconnect()
-            delay(800L)
-            bluetoothRepository.connect(targetDeviceId)
-            _isLinkRecovering.value = false
+            try {
+                _linkRecoveryCount.value = _linkRecoveryCount.value + 1
+                onBeforeReconnect()
+                delay(800L)
+                bluetoothRepository.connect(targetDeviceId)
+            } finally {
+                _isLinkRecovering.value = false
+            }
         }
     }
 }

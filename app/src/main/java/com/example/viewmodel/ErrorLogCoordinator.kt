@@ -31,6 +31,7 @@ class ErrorLogCoordinator(
         .map { list -> list.count { it.status == ErrorLogStatus.OPEN } }
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), 0)
 
+    private val dedupLock = Any()
     private var lastSignature: String = ""
     private var lastCaptureAtMs: Long = 0L
 
@@ -78,11 +79,13 @@ class ErrorLogCoordinator(
     ) {
         val now = System.currentTimeMillis()
         val signature = "${severity.name}|$title|$message|$scopeName"
-        if (signature == lastSignature && now - lastCaptureAtMs < 2500L) {
-            return
+        synchronized(dedupLock) {
+            if (signature == lastSignature && now - lastCaptureAtMs < 2500L) {
+                return
+            }
+            lastSignature = signature
+            lastCaptureAtMs = now
         }
-        lastSignature = signature
-        lastCaptureAtMs = now
 
         repository.captureNonFatal(
             title = title,

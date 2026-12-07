@@ -1,5 +1,9 @@
 package com.example.domain
 
+import java.util.concurrent.atomic.AtomicLong
+
+private val appErrorIdSeq = AtomicLong(1L)
+
 enum class ErrorSeverity {
     INFO,
     WARNING,
@@ -19,7 +23,7 @@ enum class RecoveryActionType {
 }
 
 data class AppError(
-    val id: Long = System.currentTimeMillis(),
+    val id: Long = appErrorIdSeq.getAndIncrement(),
     val title: String,
     val message: String,
     val severity: ErrorSeverity = ErrorSeverity.ERROR,

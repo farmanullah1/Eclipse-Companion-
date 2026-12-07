@@ -21,12 +21,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -190,7 +190,7 @@ fun HearingHealthScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.VolumeDown,
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeDown,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
@@ -315,7 +315,7 @@ fun HearingHealthScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(statusColor.copy(alpha = 0.14f))
-                        .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .border(eclipseColors.cardBorderWidth, statusColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -338,7 +338,11 @@ fun HearingHealthScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                ) {
                     Text(
                         text = "Est. Retention: ${batteryInsights.estimatedCapacityPercent}%",
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -357,7 +361,7 @@ fun HearingHealthScreen(
                         viewModel.logChargeCycle()
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
@@ -377,7 +381,7 @@ fun HearingHealthScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(eclipseColors.warningContainer)
-                        .border(1.dp, eclipseColors.warningBorder, RoundedCornerShape(10.dp))
+                        .border(eclipseColors.cardBorderWidth, eclipseColors.warningBorder, RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

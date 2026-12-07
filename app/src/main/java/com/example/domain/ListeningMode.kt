@@ -1,5 +1,7 @@
 package com.example.domain
 
+import java.util.Locale
+
 enum class ListeningMode(val displayName: String) {
     ANC("Noise Reduction"),
     NORMAL("Off"),
@@ -7,7 +9,7 @@ enum class ListeningMode(val displayName: String) {
 
     companion object {
         fun fromId(id: String?): ListeningMode {
-            return when (id?.uppercase()) {
+            return when (id?.uppercase(Locale.US)) {
                 "ANC", "NOISE_REDUCTION" -> ANC
                 "TRANSPARENCY", "AMBIENT" -> TRANSPARENCY
                 else -> NORMAL

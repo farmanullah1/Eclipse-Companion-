@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -275,7 +276,8 @@ fun EarTipFitTestScreen(
                 EclipseMinimalCard(modifier = Modifier.testTag("fit_reminder_schedule_card")) {
                     EclipseSectionLabel(text = stringResource(R.string.settings_fit_reminder_title).uppercase())
                     Spacer(modifier = Modifier.height(4.dp))
-                    val daysAgo = onboardingState.daysSinceLastFitTest(System.currentTimeMillis())
+                    val currentTimeMs = remember(onboardingState.lastFitTestEpochMs) { System.currentTimeMillis() }
+                    val daysAgo = onboardingState.daysSinceLastFitTest(currentTimeMs)
                     val historyText = when (daysAgo) {
                         null -> "No acoustic seal check recorded yet on this device."
                         0 -> "Last checked today • Reminder cadence: ${if (onboardingState.fitReminderIntervalDays == 0) "Off" else "every ${onboardingState.fitReminderIntervalDays}d"}"

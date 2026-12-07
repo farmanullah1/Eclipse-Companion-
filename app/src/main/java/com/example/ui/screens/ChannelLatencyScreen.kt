@@ -46,12 +46,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +65,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.audio.ToolMode
 import com.example.domain.ChannelCheckMode
@@ -100,8 +106,22 @@ fun ChannelLatencyScreen(
     val haptic = LocalHapticFeedback.current
 
     var autoMetronomeRunning by remember { mutableStateOf(false) }
-    var selectedSweepChannel by remember { mutableStateOf(SweepChannel.BOTH) }
+    var selectedSweepChannel by rememberSaveable { mutableStateOf(SweepChannel.BOTH) }
     var draftBalance by remember(balance) { mutableFloatStateOf(balance) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                autoMetronomeRunning = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            autoMetronomeRunning = false
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(autoMetronomeRunning) {
         while (autoMetronomeRunning) {
@@ -110,16 +130,22 @@ fun ChannelLatencyScreen(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "latency_ring")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "latency_scale"
-    )
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    val pulseScale = if (autoMetronomeRunning && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        val pulseTransition = rememberInfiniteTransition(label = "latency_ring")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 650),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "latency_scale"
+        )
+        animated
+    } else {
+        1.0f
+    }
 
     EclipseScreenScaffold(
         title = stringResource(R.string.title_channel_latency),
@@ -415,51 +441,76 @@ fun ChannelLatencyScreen(
                         }
                     }
 
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-                    ) {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                autoMetronomeRunning = !autoMetronomeRunning
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("latency_metronome_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (autoMetronomeRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                contentColor = if (autoMetronomeRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                        ) {
-                            Icon(
-                                imageVector = if (autoMetronomeRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (autoMetronomeRunning) "Stop Pulse" else "Start Pulse",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val pulseButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    autoMetronomeRunning = !autoMetronomeRunning
+                                },
+                                modifier = btnModifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("latency_metronome_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (autoMetronomeRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (autoMetronomeRunning) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                                ),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                            ) {
+                                Icon(
+                                    imageVector = if (autoMetronomeRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (autoMetronomeRunning) "Stop Pulse" else "Start Pulse",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        val resetButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                            OutlinedButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.resetLatencySamples()
+                                },
+                                modifier = btnModifier.heightIn(min = 48.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Reset",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                viewModel.resetLatencySamples()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                            border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
-                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reset", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                        if (maxWidth >= 280.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                pulseButton(Modifier.weight(1f))
+                                resetButton(Modifier)
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                            ) {
+                                pulseButton(Modifier.fillMaxWidth())
+                                resetButton(Modifier.fillMaxWidth())
+                            }
                         }
                     }
 

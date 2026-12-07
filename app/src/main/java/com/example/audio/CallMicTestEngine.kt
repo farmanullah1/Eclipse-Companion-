@@ -48,6 +48,7 @@ class CallMicTestEngine(private val context: Context) {
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val isRunning = AtomicBoolean(false)
+    private val resourceLock = Any()
     private var workerThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -278,28 +279,31 @@ class CallMicTestEngine(private val context: Context) {
 
     @Synchronized
     fun stop() {
-        val wasRunning = isRunning.getAndSet(false)
-        try {
-            workerThread?.interrupt()
-            workerThread?.join(400)
-        } catch (_: Exception) {}
+        isRunning.set(false)
+        val threadToJoin = workerThread
         workerThread = null
+        // Stop/release hardware streams before joining so blocking AudioRecord.read() unblocks promptly
         releaseResources()
+        try {
+            threadToJoin?.interrupt()
+            threadToJoin?.join(400)
+        } catch (_: Exception) {}
         releaseAudioFocus()
         _signalLevelDb.value = -60.0f
         _normalizedLevel.value = 0.0f
         _isClipping.value = false
         _phase.value = HearingAssistPhase.STOPPED
-        if (!wasRunning) return
     }
 
     private fun releaseResources() {
-        try { audioRecord?.stop() } catch (_: Exception) {}
-        try { audioRecord?.release() } catch (_: Exception) {}
-        audioRecord = null
-        try { audioTrack?.stop() } catch (_: Exception) {}
-        try { audioTrack?.release() } catch (_: Exception) {}
-        audioTrack = null
+        synchronized(resourceLock) {
+            try { audioRecord?.stop() } catch (_: Exception) {}
+            try { audioRecord?.release() } catch (_: Exception) {}
+            audioRecord = null
+            try { audioTrack?.stop() } catch (_: Exception) {}
+            try { audioTrack?.release() } catch (_: Exception) {}
+            audioTrack = null
+        }
     }
 
     companion object {

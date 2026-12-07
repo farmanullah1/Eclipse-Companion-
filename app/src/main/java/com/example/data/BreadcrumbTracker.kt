@@ -13,13 +13,14 @@ object BreadcrumbTracker {
     private const val MAX_STEPS = 15
     private val lock = Any()
     private val steps = ArrayDeque<String>()
+    private val timeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss", Locale.US)
+    }
 
     fun record(action: String, sensitiveAliases: Collection<String> = emptyList()) {
         val cleaned = ErrorLogSanitizer.sanitizeText(action, sensitiveAliases, maxLength = 150).trim()
         if (cleaned.isEmpty()) return
-        val timestamp = synchronized(lock) {
-            SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
-        }
+        val timestamp = timeFormat.get()?.format(Date()).orEmpty()
         val entry = "$timestamp — $cleaned"
         synchronized(lock) {
             // Avoid flooding identical consecutive screen/scroll steps

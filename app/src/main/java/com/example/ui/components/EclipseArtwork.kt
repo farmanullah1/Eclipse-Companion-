@@ -64,7 +64,7 @@ fun EclipseArtwork(
                 )
             )
             .border(
-                width = 1.dp,
+                width = eclipseColors.cardBorderWidth,
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
                 shape = RoundedCornerShape(22.dp)
             ),

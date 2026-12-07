@@ -247,17 +247,22 @@ class LocalFileErrorLogRepository(
 
     private fun loadFromDisk() {
         synchronized(lock) {
-            if (!storageFile.exists()) {
+            runCatching {
+                if (!storageFile.exists()) {
+                    _logs.value = emptyList()
+                    _unacknowledgedCrashCount.value = 0
+                    return
+                }
+                val raw = storageFile.readText(Charsets.UTF_8)
+                val decoded = ErrorLogCodec.decodeStore(raw).getOrElse { emptyList() }
+                val sanitized = decoded.map { ErrorLogSanitizer.sanitizeEntry(it, sensitiveAliases) }
+                _logs.value = sanitized
+                _unacknowledgedCrashCount.value = sanitized.count {
+                    it.isUncaughtCrash && it.status == ErrorLogStatus.OPEN
+                }
+            }.onFailure {
                 _logs.value = emptyList()
                 _unacknowledgedCrashCount.value = 0
-                return
-            }
-            val raw = runCatching { storageFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
-            val decoded = ErrorLogCodec.decodeStore(raw).getOrElse { emptyList() }
-            val sanitized = decoded.map { ErrorLogSanitizer.sanitizeEntry(it, sensitiveAliases) }
-            _logs.value = sanitized
-            _unacknowledgedCrashCount.value = sanitized.count {
-                it.isUncaughtCrash && it.status == ErrorLogStatus.OPEN
             }
         }
     }

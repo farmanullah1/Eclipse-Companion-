@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.ui.theme.EarbudFinish
+import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -27,7 +28,7 @@ data class DeviceAcousticProfile(
 ) {
     companion object {
         fun normalizeAddress(rawAddress: String?): String? {
-            val cleaned = rawAddress?.trim()?.uppercase()
+            val cleaned = rawAddress?.trim()?.uppercase(Locale.US)
             return if (cleaned.isNullOrEmpty()) null else cleaned
         }
     }
@@ -138,7 +139,7 @@ object NavigationDeepLinkContract {
         if (action == ACTION_QS_TILE_PREFERENCES) {
             return DEST_SOUND_SETTINGS
         }
-        val normalized = destinationExtra?.trim()?.uppercase() ?: return null
+        val normalized = destinationExtra?.trim()?.uppercase(Locale.US) ?: return null
         return when (normalized) {
             DEST_SOUND_SETTINGS,
             DEST_EQUALIZER,

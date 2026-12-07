@@ -53,6 +53,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -74,6 +77,7 @@ import com.example.bluetooth.DiscoveredGattCharacteristic
 import com.example.bluetooth.DiscoveredGattService
 import com.example.domain.AudioCodecInfo
 import com.example.domain.BatteryState
+import com.example.domain.ErrorLogSanitizer
 import com.example.domain.LinkStabilityState
 import com.example.domain.LinkStabilityStatus
 import com.example.domain.ListeningMode
@@ -91,6 +95,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
+import java.util.Locale
 
 private enum class LogFilter(val label: String) {
     ALL("All"),
@@ -124,7 +129,7 @@ fun DiagnosticsScreen(
     val eclipseColors = LocalEclipseColors.current
     val haptic = LocalHapticFeedback.current
 
-    var selectedFilter by remember { mutableStateOf(LogFilter.ALL) }
+    var selectedFilter by rememberSaveable { mutableStateOf(LogFilter.ALL) }
 
     val filteredLogs by remember(logs, selectedFilter) {
         derivedStateOf {
@@ -150,10 +155,11 @@ fun DiagnosticsScreen(
 
     val copyReportAction: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val aliases = listOfNotNull(connectionState.deviceName)
         val report = buildString {
             appendLine("=== RONIN ECLIPSE (R-7065) DIAGNOSTIC REPORT ===")
             appendLine("OS: Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-            appendLine("Device: ${connectionState.deviceName ?: "Unknown"} (${connectionState.deviceId ?: "None"})")
+            appendLine("Device: ${connectionState.deviceName ?: "Unknown"} (${connectionState.deviceId?.let { maskAddress(it) } ?: "None"})")
             appendLine("Phase: ${connectionState.phase}")
             appendLine("A2DP Media Audio: ${connectionState.isAudioConnected}")
             appendLine("Audio Codec: ${audioCodecInfo.formatSummary()}")
@@ -167,7 +173,9 @@ fun DiagnosticsScreen(
                 }
             }
             appendLine("--- Event Logs ---")
-            logs.forEach { appendLine(it) }
+            logs.forEach { line ->
+                appendLine(ErrorLogSanitizer.sanitizeText(line, sensitiveAliases = aliases))
+            }
         }
         clipboardManager.setText(AnnotatedString(report))
         viewModel.showNotification("Diagnostic report copied to clipboard")
@@ -401,7 +409,7 @@ private fun CodecLinkGuardDiagnosticsCard(
     onReconnect: () -> Unit
 ) {
     EclipseMinimalCard(modifier = Modifier.testTag("diag_codec_link_card")) {
-        EclipseSectionLabel(text = stringResource(R.string.codec_link_title).uppercase())
+        EclipseSectionLabel(text = stringResource(R.string.codec_link_title).uppercase(Locale.US))
         Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -458,35 +466,78 @@ private fun CodecLinkGuardDiagnosticsCard(
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-        ) {
-            OutlinedButton(
-                onClick = onRefreshLink,
-                enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("diag_refresh_link_button")
-            ) {
-                Text(stringResource(R.string.link_refresh_cta), style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onReconnect,
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("diag_reconnect_button")
-            ) {
-                Text(stringResource(R.string.link_reconnect_cta), style = MaterialTheme.typography.labelMedium)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= 290.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshLink,
+                        enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("diag_refresh_link_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_refresh_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onReconnect,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("diag_reconnect_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_reconnect_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshLink,
+                        enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("diag_refresh_link_button")
+                    ) {
+                        Text(stringResource(R.string.link_refresh_cta), style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = onReconnect,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("diag_reconnect_button")
+                    ) {
+                        Text(stringResource(R.string.link_reconnect_cta), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
     }
@@ -519,81 +570,188 @@ private fun CommandTesterCard(
         )
         Spacer(modifier = Modifier.height(12.dp))
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-        ) {
-            Button(
-                onClick = { onSelectMode(ListeningMode.ANC) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("ANC ON", style = MaterialTheme.typography.labelMedium)
-            }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= 310.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.ANC) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "ANC ON",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-            Button(
-                onClick = { onSelectMode(ListeningMode.NORMAL) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("ANC OFF", style = MaterialTheme.typography.labelMedium)
-            }
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.NORMAL) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "ANC OFF",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-            Button(
-                onClick = { onSelectMode(ListeningMode.TRANSPARENCY) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                )
-            ) {
-                Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Ambient", style = MaterialTheme.typography.labelMedium)
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.TRANSPARENCY) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Ambient",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.ANC) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ANC ON", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.NORMAL) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ANC OFF", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    Button(
+                        onClick = { onSelectMode(ListeningMode.TRANSPARENCY) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        Icon(Icons.Default.SurroundSound, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Ambient", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(EclipseSpacing.ChipGap))
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-        ) {
-            OutlinedButton(
-                onClick = onRefreshBattery,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Query Battery", style = MaterialTheme.typography.labelMedium)
-            }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= 290.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshBattery,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Query Battery",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-            OutlinedButton(
-                onClick = onQueryFirmware,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
-            ) {
-                Text("Query Firmware", style = MaterialTheme.typography.labelMedium)
+                    OutlinedButton(
+                        onClick = onQueryFirmware,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text(
+                            text = "Query Firmware",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshBattery,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Query Battery", style = MaterialTheme.typography.labelMedium)
+                    }
+
+                    OutlinedButton(
+                        onClick = onQueryFirmware,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Text("Query Firmware", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
     }
@@ -657,6 +815,7 @@ private fun CapabilitiesClassificationCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiagnosticsLogSection(
     selectedFilter: LogFilter,
@@ -670,41 +829,83 @@ private fun DiagnosticsLogSection(
     val eclipseColors = LocalEclipseColors.current
 
     EclipseMinimalCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            EclipseSectionLabel(
-                text = stringResource(R.string.diag_logs_title),
-                modifier = Modifier.weight(1f)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)) {
-                OutlinedButton(
-                    onClick = onClearLogs,
-                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                    border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("diag_clear_logs_button")
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth >= 380.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.diag_clear_logs), style = MaterialTheme.typography.labelMedium)
+                    EclipseSectionLabel(
+                        text = stringResource(R.string.diag_logs_title),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)) {
+                        OutlinedButton(
+                            onClick = onClearLogs,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("diag_clear_logs_button")
+                        ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.diag_clear_logs), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = onCopyReport,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy Report", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-                Button(
-                    onClick = onCopyReport,
-                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy Report", style = MaterialTheme.typography.labelMedium)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EclipseSectionLabel(text = stringResource(R.string.diag_logs_title))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                    ) {
+                        OutlinedButton(
+                            onClick = onClearLogs,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("diag_clear_logs_button")
+                        ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.diag_clear_logs), style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = onCopyReport,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Copy Report", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
@@ -718,7 +919,7 @@ private fun DiagnosticsLogSection(
                     selected = selectedFilter == filter,
                     onClick = { onSelectFilter(filter) },
                     showCheckWhenSelected = true,
-                    testTag = "diag_filter_${filter.name.lowercase()}"
+                    testTag = "diag_filter_${filter.name.lowercase(Locale.US)}"
                 )
             }
         }
@@ -741,8 +942,12 @@ private fun DiagnosticsLogSection(
                     color = eclipseColors.onCodeSurface.copy(alpha = 0.7f)
                 )
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(filteredLogs) { log ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    filteredLogs.forEach { log ->
                         Text(
                             text = log,
                             color = eclipseColors.onCodeSurface,
@@ -876,7 +1081,9 @@ private fun DiagnosticItem(label: String, value: String, mono: Boolean = false) 
             } else {
                 MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
             },
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }
@@ -941,7 +1148,7 @@ private fun ErrorLogHubCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                EclipseSectionLabel(text = stringResource(R.string.error_log_hub_title).uppercase())
+                EclipseSectionLabel(text = stringResource(R.string.error_log_hub_title).uppercase(Locale.US))
             }
             EclipseStatusPill(
                 text = if (openCount > 0) "$openCount Open" else "Healthy",

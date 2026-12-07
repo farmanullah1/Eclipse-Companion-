@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -110,7 +111,7 @@ fun DevicesScanScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val allGranted = permissions.values.all { it }
+        val allGranted = permissions.isNotEmpty() && permissions.values.all { it }
         if (allGranted) {
             viewModel.clearError(ErrorScope.SCAN)
             viewModel.startBleScan()
@@ -745,38 +746,112 @@ private fun CodecAndLinkGuardCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-            verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-        ) {
-            OutlinedButton(
-                onClick = onRefreshLink,
-                enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
-                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("scan_refresh_link_button")
-            ) {
-                Text(stringResource(R.string.link_refresh_cta), style = MaterialTheme.typography.labelMedium)
-            }
-            if (!isConnected) {
-                Button(
-                    onClick = onReconnect,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val useStacked = !isConnected && maxWidth < 340.dp
+            if (isConnected) {
+                OutlinedButton(
+                    onClick = onRefreshLink,
+                    enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
                     shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
+                    border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("scan_reconnect_button")
+                        .testTag("scan_refresh_link_button")
                 ) {
-                    Text(stringResource(R.string.link_reconnect_cta), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = stringResource(R.string.link_refresh_cta),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else if (useStacked) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshLink,
+                        enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_refresh_link_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_refresh_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onReconnect,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_reconnect_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_reconnect_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefreshLink,
+                        enabled = linkStability.status != LinkStabilityStatus.RECOVERING,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_refresh_link_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_refresh_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onReconnect,
+                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_reconnect_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.link_reconnect_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

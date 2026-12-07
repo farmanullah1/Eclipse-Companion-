@@ -42,8 +42,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.ListeningMode
+import com.example.ui.theme.LocalEclipseColors
 
 @Composable
 fun ListeningModeSelector(
@@ -54,13 +56,14 @@ fun ListeningModeSelector(
 ) {
     val isAnyPending = pendingMode != null
     val haptic = LocalHapticFeedback.current
+    val eclipseColors = LocalEclipseColors.current
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(32.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(32.dp))
+            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(32.dp))
             .padding(4.dp)
             .testTag("listening_mode_selector")
     ) {
@@ -191,7 +194,8 @@ private fun ModeItem(
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = textColor,
                 textAlign = TextAlign.Center,
-                maxLines = 2
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

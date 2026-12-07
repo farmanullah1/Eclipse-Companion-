@@ -28,6 +28,7 @@ import com.example.R
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.MainViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -36,6 +37,7 @@ fun ProductsScreen(
     viewModel: MainViewModel,
     modifier: Modifier = Modifier
 ) {
+    val eclipseColors = LocalEclipseColors.current
     val specChips = listOf(
         "BT 5.3",
         "ANC -30 dB",
@@ -67,7 +69,7 @@ fun ProductsScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(EclipseSpacing.ControlRadius))
                         .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
+                        .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(EclipseSpacing.ControlRadius))
                         .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
                     Text(

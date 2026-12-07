@@ -12,6 +12,7 @@ import com.example.R
 import com.example.domain.ListeningMode
 import com.example.domain.NavigationDeepLinkContract
 import com.example.sync.CompanionSyncBridge
+import java.util.Locale
 
 class EclipseAppWidgetProvider : AppWidgetProvider() {
 
@@ -116,7 +117,7 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
                 ContextCompat.getColor(context, R.color.widget_text_secondary)
             }
 
-            views.setTextViewText(R.id.widget_title, snapshot.deviceName.uppercase())
+            views.setTextViewText(R.id.widget_title, snapshot.deviceName.uppercase(Locale.US))
             views.setTextViewText(R.id.widget_status, statusText)
             views.setTextColor(R.id.widget_status, statusColor)
             views.setTextViewText(
@@ -156,7 +157,7 @@ class EclipseAppWidgetProvider : AppWidgetProvider() {
                 )
             )
 
-            val sceneLabel = snapshot.activeScene?.displayName?.uppercase()?.let { "SCENE: $it ↻" } ?: "SCENE ↻"
+            val sceneLabel = snapshot.activeScene?.displayName?.uppercase(Locale.US)?.let { "SCENE: $it ↻" } ?: "SCENE ↻"
             views.setTextViewText(R.id.widget_btn_scene, sceneLabel)
             val sceneIntent = Intent(context, EclipseAppWidgetProvider::class.java).apply {
                 action = ACTION_CYCLE_SCENE

@@ -59,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.example.R
 import com.example.audio.HearingAssistPhase
 import com.example.audio.HearingAssistSettings
@@ -472,7 +473,7 @@ fun HearingAssistScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${String.format("%.1f", inputGain)}x",
+                        text = "${String.format(Locale.US, "%.1f", inputGain)}x",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -598,7 +599,7 @@ fun HearingAssistScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         val presenceLabel = if (eqSyncEnabled) {
-                            "${activeEqProfile.name} (${String.format("%+.1f", settings.presenceBoostDb)} dB)"
+                            "${activeEqProfile.name} (${String.format(Locale.US, "%+.1f", settings.presenceBoostDb)} dB)"
                         } else {
                             stringResource(R.string.assist_eq_sync_subtitle)
                         }

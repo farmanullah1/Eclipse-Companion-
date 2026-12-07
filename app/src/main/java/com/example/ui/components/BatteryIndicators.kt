@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.BatteryState
 import com.example.domain.ReportedValue
+import com.example.ui.theme.LocalEclipseColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,11 +82,12 @@ private fun BatteryPill(
         }
     }
 
+    val eclipseColors = LocalEclipseColors.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+            .border(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
             .padding(horizontal = 9.dp, vertical = 5.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = "$fullLabel battery $text"

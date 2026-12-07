@@ -42,6 +42,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 class AndroidBluetoothRepository(
     private val context: Context,
@@ -83,25 +84,37 @@ class AndroidBluetoothRepository(
     private val _linkDropoutsCount = MutableStateFlow(0)
     override val linkDropoutsCount: StateFlow<Int> = _linkDropoutsCount.asStateFlow()
 
+    @Volatile
     private var activeGatt: BluetoothGatt? = null
+    @Volatile
     private var a2dpProxy: BluetoothA2dp? = null
+    @Volatile
     private var isUserInitiatedDisconnect = false
     private var scanJob: Job? = null
     private var connectTimeoutJob: Job? = null
     private var rssiPollingJob: Job? = null
+    @Volatile
     private var scanCallback: ScanCallback? = null
     private var systemReceiver: BroadcastReceiver? = null
     private var isReceiverRegistered = false
     private val queue = GattOperationQueue()
 
     // Resolved GATT communication handles
+    @Volatile
     private var controlWriteChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var controlNotifyChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var batteryLevelChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var firmwareRevisionChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var reportedFirmware: String? = null
+    private val connectionGeneration = AtomicLong(0L)
 
-    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    private val timeFormat: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
 
     init {
         logDiagnostic("Bluetooth communication layer initialized (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
@@ -132,13 +145,25 @@ class AndroidBluetoothRepository(
             )
         } catch (se: SecurityException) {
             logDiagnostic("A2DP profile proxy notice: ${se.message}")
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
+    private fun formatNowTime(): String = timeFormat.get()?.format(Date()).orEmpty()
+
     private fun logDiagnostic(message: String) {
-        val entry = "[${timeFormat.format(Date())}] $message"
+        val entry = "[${formatNowTime()}] $message"
         _diagnosticsLogs.update { (it + entry).takeLast(100) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun safeDeviceName(device: BluetoothDevice?): String? {
+        if (device == null) return null
+        return try {
+            device.name
+        } catch (_: SecurityException) {
+            null
+        }
     }
 
     private fun registerSystemReceivers() {
@@ -236,15 +261,19 @@ class AndroidBluetoothRepository(
 
         // Include paired devices
         val pairedDevices = try { bluetoothAdapter.bondedDevices.orEmpty() } catch (_: Exception) { emptySet() }
-        val pairedList = pairedDevices.map { device ->
-            val name = device.name ?: "Unknown Paired Device"
-            NearbyDevice(
-                id = device.address,
-                displayName = name,
-                rssi = null,
-                compatibility = evaluateCompatibility(name),
-                isSystemPaired = true
-            )
+        val pairedList = pairedDevices.mapNotNull { device ->
+            try {
+                val name = safeDeviceName(device) ?: "Unknown Paired Device"
+                NearbyDevice(
+                    id = device.address ?: return@mapNotNull null,
+                    displayName = name,
+                    rssi = null,
+                    compatibility = evaluateCompatibility(name),
+                    isSystemPaired = true
+                )
+            } catch (_: SecurityException) {
+                null
+            }
         }
         _nearbyDevices.value = pairedList
 
@@ -285,9 +314,10 @@ class AndroidBluetoothRepository(
     override suspend fun stopScan() {
         scanJob?.cancel()
         scanJob = null
-        if (scanCallback != null && bluetoothAdapter?.isEnabled == true) {
+        val activeScanCallback = scanCallback
+        if (activeScanCallback != null && isBluetoothEnabled()) {
             try {
-                bluetoothAdapter.bluetoothLeScanner?.stopScan(scanCallback)
+                bluetoothAdapter?.bluetoothLeScanner?.stopScan(activeScanCallback)
             } catch (_: Exception) {}
             scanCallback = null
             logDiagnostic("BLE scan stopped")
@@ -300,8 +330,7 @@ class AndroidBluetoothRepository(
     private fun handleScanResult(result: ScanResult) {
         val device = result.device ?: return
         val address = device.address ?: return
-        @SuppressLint("MissingPermission")
-        val name = device.name ?: result.scanRecord?.deviceName ?: "Unnamed Device"
+        val name = safeDeviceName(device) ?: result.scanRecord?.deviceName ?: "Unnamed Device"
         val rssi = result.rssi
         val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid.toString() }.orEmpty()
 
@@ -417,7 +446,7 @@ class AndroidBluetoothRepository(
             return
         }
 
-        val devName = device.name ?: "Ronin Eclipse"
+        val devName = safeDeviceName(device) ?: "Ronin Eclipse"
         _connectionState.update {
             it.copy(
                 phase = ConnectionPhase.CONNECTING,
@@ -428,8 +457,24 @@ class AndroidBluetoothRepository(
         }
         logDiagnostic("Initiating GATT connection to $devName ($deviceId)")
 
+        val attemptId = connectionGeneration.incrementAndGet()
         val gattCallback = object : BluetoothGattCallback() {
+            private fun isCurrentGatt(gatt: BluetoothGatt?): Boolean {
+                if (attemptId != connectionGeneration.get() || gatt == null) return false
+                val current = activeGatt
+                return current == null || gatt === current
+            }
+
             override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
+                if (!isCurrentGatt(gatt)) {
+                    if (gatt != null && gatt !== activeGatt) {
+                        try {
+                            @SuppressLint("MissingPermission")
+                            gatt.close()
+                        } catch (_: Exception) {}
+                    }
+                    return
+                }
                 logDiagnostic("GATT connection state: status=$status, newState=$newState")
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                     connectTimeoutJob?.cancel()
@@ -443,9 +488,22 @@ class AndroidBluetoothRepository(
                     }
                     coroutineScope.launch {
                         delay(350)
-                        @SuppressLint("MissingPermission")
-                        val started = gatt?.discoverServices() ?: false
-                        logDiagnostic("GATT discoverServices initiated: $started")
+                        if (attemptId != connectionGeneration.get() || gatt !== activeGatt) return@launch
+                        try {
+                            @SuppressLint("MissingPermission")
+                            val started = gatt?.discoverServices() ?: false
+                            logDiagnostic("GATT discoverServices initiated: $started")
+                            if (!started) {
+                                disconnectSync("Failed to initiate GATT service discovery")
+                            }
+                        } catch (se: SecurityException) {
+                            logDiagnostic("SecurityException in discoverServices: ${se.message}")
+                            disconnectSync("Bluetooth Connect permission required")
+                            onErrorEvent?.invoke("Bluetooth Connect Permission Denied", se.message ?: "Permission required", se)
+                        } catch (e: Exception) {
+                            logDiagnostic("Exception in discoverServices: ${e.message}")
+                            disconnectSync("Service discovery failed: ${e.localizedMessage ?: "GATT error"}")
+                        }
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     if (!isUserInitiatedDisconnect) {
@@ -461,8 +519,9 @@ class AndroidBluetoothRepository(
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt?, status: Int) {
+                if (attemptId != connectionGeneration.get() || gatt == null || gatt !== activeGatt) return
                 logDiagnostic("onServicesDiscovered: status=$status")
-                if (status == BluetoothGatt.GATT_SUCCESS && gatt != null) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
                     processDiscoveredServices(gatt)
                     try {
                         @SuppressLint("MissingPermission")
@@ -476,17 +535,38 @@ class AndroidBluetoothRepository(
                 }
             }
 
+            @Deprecated("Deprecated in API 33")
             override fun onCharacteristicRead(
                 gatt: BluetoothGatt?,
                 characteristic: BluetoothGattCharacteristic?,
                 status: Int
             ) {
-                val uuid = characteristic?.uuid ?: return
-                val value = characteristic.value
+                if (attemptId != connectionGeneration.get() || gatt == null || gatt !== activeGatt) return
+                if (characteristic == null) return
+                @Suppress("DEPRECATION")
+                handleCharacteristicReadResult(characteristic, characteristic.value, status)
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int
+            ) {
+                if (attemptId != connectionGeneration.get() || gatt !== activeGatt) return
+                handleCharacteristicReadResult(characteristic, value, status)
+            }
+
+            private fun handleCharacteristicReadResult(
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray?,
+                status: Int
+            ) {
+                val uuid = characteristic.uuid ?: return
                 logDiagnostic("onCharacteristicRead [${uuid}]: status=$status, bytes=${value?.toHexString() ?: "null"}")
                 if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
-                    updateCharacteristicMemory(characteristic)
-                    handleCharacteristicUpdate(characteristic)
+                    updateCharacteristicMemory(characteristic, value)
+                    handleCharacteristicUpdate(characteristic, value)
                     queue.completeActive(value)
                 } else {
                     queue.failActive(IllegalStateException("Read characteristic $uuid failed with status $status"))
@@ -498,6 +578,7 @@ class AndroidBluetoothRepository(
                 characteristic: BluetoothGattCharacteristic?,
                 status: Int
             ) {
+                if (attemptId != connectionGeneration.get() || gatt == null || gatt !== activeGatt) return
                 val uuid = characteristic?.uuid ?: return
                 logDiagnostic("onCharacteristicWrite [${uuid}]: status=$status")
                 if (status == BluetoothGatt.GATT_SUCCESS) {
@@ -512,6 +593,7 @@ class AndroidBluetoothRepository(
                 descriptor: BluetoothGattDescriptor?,
                 status: Int
             ) {
+                if (attemptId != connectionGeneration.get() || gatt == null || gatt !== activeGatt) return
                 val uuid = descriptor?.uuid ?: return
                 logDiagnostic("onDescriptorWrite [${uuid}]: status=$status")
                 if (status == BluetoothGatt.GATT_SUCCESS) {
@@ -521,18 +603,32 @@ class AndroidBluetoothRepository(
                 }
             }
 
+            @Deprecated("Deprecated in API 33")
             override fun onCharacteristicChanged(
                 gatt: BluetoothGatt?,
                 characteristic: BluetoothGattCharacteristic?
             ) {
+                if (attemptId != connectionGeneration.get() || gatt == null || gatt !== activeGatt) return
                 if (characteristic != null) {
-                    updateCharacteristicMemory(characteristic)
-                    handleCharacteristicUpdate(characteristic)
+                    @Suppress("DEPRECATION")
+                    val bytes = characteristic.value ?: return
+                    updateCharacteristicMemory(characteristic, bytes)
+                    handleCharacteristicUpdate(characteristic, bytes)
                 }
             }
 
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray
+            ) {
+                if (attemptId != connectionGeneration.get() || gatt !== activeGatt) return
+                updateCharacteristicMemory(characteristic, value)
+                handleCharacteristicUpdate(characteristic, value)
+            }
+
             override fun onReadRemoteRssi(gatt: BluetoothGatt?, rssi: Int, status: Int) {
-                if (status == BluetoothGatt.GATT_SUCCESS && gatt == activeGatt) {
+                if (attemptId == connectionGeneration.get() && status == BluetoothGatt.GATT_SUCCESS && gatt == activeGatt) {
                     _signalRssiDbm.value = rssi
                 }
             }
@@ -544,7 +640,16 @@ class AndroidBluetoothRepository(
             } else {
                 BluetoothDevice.TRANSPORT_AUTO
             }
-            activeGatt = device.connectGatt(context, false, gattCallback, transport)
+            val gatt = device.connectGatt(context, false, gattCallback, transport)
+            if (gatt == null) {
+                logDiagnostic("connectGatt returned null for $deviceId")
+                disconnectSync("Failed to initialize GATT connection")
+                _connectionState.update {
+                    it.copy(phase = ConnectionPhase.ERROR, message = "Could not open Bluetooth connection. Retry or toggle Bluetooth.")
+                }
+                return
+            }
+            activeGatt = gatt
             connectTimeoutJob?.cancel()
             connectTimeoutJob = coroutineScope.launch {
                 delay(12_000L)
@@ -578,7 +683,7 @@ class AndroidBluetoothRepository(
     @SuppressLint("MissingPermission")
     private fun processDiscoveredServices(gatt: BluetoothGatt) {
         val services = gatt.services.orEmpty()
-        logDiagnostic("Discovered ${services.size} GATT services on ${gatt.device.name ?: gatt.device.address}:")
+        logDiagnostic("Discovered ${services.size} GATT services on ${safeDeviceName(gatt.device) ?: gatt.device.address}:")
 
         controlWriteChar = null
         controlNotifyChar = null
@@ -738,17 +843,32 @@ class AndroidBluetoothRepository(
         characteristic: BluetoothGattCharacteristic,
         description: String
     ) {
-        val success = gatt.setCharacteristicNotification(characteristic, true)
+        val success = try {
+            gatt.setCharacteristicNotification(characteristic, true)
+        } catch (se: SecurityException) {
+            logDiagnostic("SecurityException setting notification for $description: ${se.message}")
+            false
+        } catch (e: Exception) {
+            logDiagnostic("Exception setting notification for $description: ${e.message}")
+            false
+        }
         logDiagnostic("setCharacteristicNotification for $description: $success")
+        if (!success) return
         val cccd = characteristic.getDescriptor(VerifiedEclipseProtocol.UUID_CCCD)
         if (cccd != null) {
             queue.execute<Unit>("Enable Notification on $description") {
-                @Suppress("DEPRECATION")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
-                } else {
-                    cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                    gatt.writeDescriptor(cccd)
+                try {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothStatusCodes.SUCCESS
+                    } else {
+                        cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                        gatt.writeDescriptor(cccd)
+                    }
+                } catch (_: SecurityException) {
+                    false
+                } catch (_: Exception) {
+                    false
                 }
             }
         }
@@ -761,13 +881,21 @@ class AndroidBluetoothRepository(
         description: String
     ): Result<ByteArray> {
         return queue.execute("Read $description") {
-            gatt.readCharacteristic(characteristic)
+            try {
+                gatt.readCharacteristic(characteristic)
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
-    private fun updateCharacteristicMemory(characteristic: BluetoothGattCharacteristic) {
+    private fun updateCharacteristicMemory(
+        characteristic: BluetoothGattCharacteristic,
+        bytes: ByteArray
+    ) {
         val uuidStr = characteristic.uuid.toString()
-        val bytes = characteristic.value ?: return
         val hex = bytes.toHexString()
         val ascii = bytes.map { if (it in 32..126) it.toInt().toChar() else '.' }.joinToString("")
 
@@ -783,9 +911,11 @@ class AndroidBluetoothRepository(
         }
     }
 
-    private fun handleCharacteristicUpdate(characteristic: BluetoothGattCharacteristic) {
+    private fun handleCharacteristicUpdate(
+        characteristic: BluetoothGattCharacteristic,
+        value: ByteArray
+    ) {
         val uuid = characteristic.uuid
-        val value = characteristic.value ?: return
 
         when (uuid) {
             VerifiedEclipseProtocol.UUID_BATTERY_LEVEL -> {
@@ -819,6 +949,7 @@ class AndroidBluetoothRepository(
     }
 
     private fun disconnectSync(reason: String) {
+        connectionGeneration.incrementAndGet()
         logDiagnostic("Disconnecting: $reason")
         connectTimeoutJob?.cancel()
         connectTimeoutJob = null
@@ -974,7 +1105,7 @@ class AndroidBluetoothRepository(
             )
         } catch (se: SecurityException) {
             logDiagnostic("Codec status permission notice: ${se.message}")
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             if (state.phase == ConnectionPhase.READY) {
                 _audioCodecInfo.value = AudioCodecInfo(
                     codecName = if (state.isAudioConnected) "Standard A2DP" else "BLE Link",
@@ -1183,11 +1314,17 @@ class AndroidBluetoothRepository(
 
         @SuppressLint("MissingPermission")
         val res = queue.execute<Unit>("Write Hardware EQ") {
+            val writeType = if ((writeChar.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            }
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                gatt.writeCharacteristic(writeChar, eqPacket, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+                gatt.writeCharacteristic(writeChar, eqPacket, writeType) == BluetoothStatusCodes.SUCCESS
             } else {
                 writeChar.value = eqPacket
+                writeChar.writeType = writeType
                 gatt.writeCharacteristic(writeChar)
             }
         }
@@ -1205,14 +1342,20 @@ class AndroidBluetoothRepository(
     }
 
     override suspend fun setGamingMode(enabled: Boolean): DeviceCommandResult {
+        val label = if (enabled) "Gaming Mode (Low Latency) Enabled" else "Standard Latency Mode Enabled"
+        if (_connectionState.value.deviceId == VIRTUAL_DEVICE_ID &&
+            _connectionState.value.phase == ConnectionPhase.READY
+        ) {
+            logDiagnostic("Virtual device: $label")
+            return DeviceCommandResult.Confirmed(label)
+        }
         val gatt = activeGatt
         val writeChar = controlWriteChar
         if (gatt == null || writeChar == null || _connectionState.value.phase != ConnectionPhase.READY) {
             return DeviceCommandResult.Unsupported("Hardware low-latency switch requires verified control channel")
         }
-        val label = if (enabled) "Gaming Mode (Low Latency) Enabled" else "Standard Latency Mode Enabled"
-        logDiagnostic(label)
-        return DeviceCommandResult.Confirmed(label)
+        logDiagnostic("$label (companion preference synced; hardware toggle varies by firmware)")
+        return DeviceCommandResult.SentButUnconfirmed("$label (local companion state synced)")
     }
 
     override suspend fun setDeviceName(newName: String): DeviceCommandResult {
@@ -1238,21 +1381,22 @@ class AndroidBluetoothRepository(
     }
 
     override fun isBluetoothEnabled(): Boolean {
-        return bluetoothAdapter?.isEnabled == true
+        return runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
     }
 
     override fun clearDiagnosticsLogs() {
-        _diagnosticsLogs.value = listOf("[${timeFormat.format(Date())}] Diagnostics log cleared by user")
+        _diagnosticsLogs.value = listOf("[${formatNowTime()}] Diagnostics log cleared by user")
     }
 
     override fun release() {
         scanJob?.cancel()
         scanJob = null
-        if (scanCallback != null && bluetoothAdapter?.isEnabled == true) {
+        val activeCallback = scanCallback
+        if (activeCallback != null && isBluetoothEnabled()) {
             try {
                 @SuppressLint("MissingPermission")
-                val scanner = bluetoothAdapter.bluetoothLeScanner
-                scanner?.stopScan(scanCallback)
+                val scanner = bluetoothAdapter?.bluetoothLeScanner
+                scanner?.stopScan(activeCallback)
             } catch (_: Exception) {}
             scanCallback = null
         }

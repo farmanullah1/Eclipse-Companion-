@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.CleaningServices
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Hearing
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -96,6 +96,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.example.R
 import com.example.domain.BatteryHealthStatus
 import com.example.domain.BatteryRuntimeEstimator
@@ -182,9 +183,9 @@ fun HomeScreen(
     val lazyListState = rememberLazyListState()
 
     var showMenu by remember { mutableStateOf(false) }
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var renameInput by remember { mutableStateOf("") }
-    var renameError by remember { mutableStateOf<String?>(null) }
+    var showRenameDialog by rememberSaveable { mutableStateOf(false) }
+    var renameInput by rememberSaveable { mutableStateOf("") }
+    var renameError by rememberSaveable { mutableStateOf<String?>(null) }
 
     var homeSearchQuery by rememberSaveable { mutableStateOf("") }
     var homeToolFilter by rememberSaveable { mutableStateOf(HomeToolFilter.ALL) }
@@ -355,7 +356,7 @@ fun HomeScreen(
             ),
             HomeFeatureEntry(
                 id = "help",
-                icon = Icons.Default.HelpOutline,
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
                 title = "Help & Offline Manual",
                 subtitle = "Troubleshooting & pairing guide",
                 category = HomeToolFilter.CONTROLS,
@@ -363,6 +364,10 @@ fun HomeScreen(
                 onClick = { viewModel.navigateTo(AppScreen.HELP) }
             )
         ).filter { matchesEntry(it.category, "${it.title} ${it.subtitle} ${it.keywords}") }
+    }
+
+    val currentTimeMs = remember(onboardingState.lastFitTestEpochMs, fitReminderSnoozed) {
+        System.currentTimeMillis()
     }
 
     BoxWithConstraints(
@@ -607,7 +612,7 @@ fun HomeScreen(
                                 },
                                 shape = RoundedCornerShape(28.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth(0.88f)
                                     .heightIn(min = 48.dp)
@@ -824,7 +829,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(eclipseColors.warningContainer)
-                                            .border(1.dp, eclipseColors.warningBorder, RoundedCornerShape(6.dp))
+                                            .border(eclipseColors.cardBorderWidth, eclipseColors.warningBorder, RoundedCornerShape(6.dp))
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
@@ -897,9 +902,8 @@ fun HomeScreen(
                                     text = "Auto: ${rule.name}",
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     icon = Icons.Default.Schedule,
-                                    modifier = Modifier
-                                        .clickable(role = Role.Button) { viewModel.navigateTo(AppScreen.SOUND_SETTINGS) }
-                                        .testTag("home_active_rule_pill")
+                                    onClick = { viewModel.navigateTo(AppScreen.SOUND_SETTINGS) },
+                                    modifier = Modifier.testTag("home_active_rule_pill")
                                 )
                             }
 
@@ -915,9 +919,8 @@ fun HomeScreen(
                                 accentColor = healthColor,
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 borderColor = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier
-                                    .clickable(role = Role.Button) { viewModel.navigateTo(AppScreen.HEARING_HEALTH) }
-                                    .testTag("home_battery_health_badge")
+                                onClick = { viewModel.navigateTo(AppScreen.HEARING_HEALTH) },
+                                modifier = Modifier.testTag("home_battery_health_badge")
                             )
                         }
 
@@ -949,7 +952,7 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(eclipseColors.warningContainer)
-                                .border(1.dp, eclipseColors.warningBorder, RoundedCornerShape(14.dp))
+                                .border(eclipseColors.cardBorderWidth, eclipseColors.warningBorder, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .testTag("low_battery_warning_banner"),
                             verticalAlignment = Alignment.CenterVertically
@@ -970,11 +973,11 @@ fun HomeScreen(
                     }
                 }
 
-                val isFitDue = !fitReminderSnoozed && onboardingState.isFitReminderDue(System.currentTimeMillis())
+                val isFitDue = !fitReminderSnoozed && onboardingState.isFitReminderDue(currentTimeMs)
                 if (isFitDue) {
                     item(key = "fit_reminder_banner") {
                         FitReminderBanner(
-                            daysSince = onboardingState.daysSinceLastFitTest(System.currentTimeMillis()),
+                            daysSince = onboardingState.daysSinceLastFitTest(currentTimeMs),
                             onTestFit = { viewModel.navigateTo(AppScreen.FIT_TEST) },
                             onLater = { viewModel.snoozeFitReminder() }
                         )
@@ -1161,7 +1164,7 @@ fun HomeScreen(
                                     selected = homeToolFilter == cat,
                                     onClick = { homeToolFilter = cat },
                                     showCheckWhenSelected = true,
-                                    testTag = "home_filter_${cat.name.lowercase()}"
+                                    testTag = "home_filter_${cat.name.lowercase(Locale.US)}"
                                 )
                             }
                         }
@@ -1220,7 +1223,7 @@ fun HomeScreen(
                                     homeToolFilter = HomeToolFilter.ALL
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                border = BorderStroke(eclipseColors.cardBorderWidth, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("home_reset_filters_button")

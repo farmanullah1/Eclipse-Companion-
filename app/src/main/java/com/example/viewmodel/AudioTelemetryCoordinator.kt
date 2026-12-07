@@ -102,9 +102,15 @@ class AudioTelemetryCoordinator(
     }
 
     fun capVolumeToSafeLevel(targetPercent: Int = 70): Int {
-        val resulting = volumeObserver.capMediaVolume(targetPercent)
-        _bannerDismissedAtDba.value = null
-        return resulting
+        return capVolumeToSafeLevelWithStatus(targetPercent).volumePercent
+    }
+
+    fun capVolumeToSafeLevelWithStatus(targetPercent: Int = 70): SystemVolumeObserver.VolumeCapResult {
+        val result = volumeObserver.capMediaVolumeWithStatus(targetPercent)
+        if (result.applied) {
+            _bannerDismissedAtDba.value = null
+        }
+        return result
     }
 
     fun dismissLoudVolumeBanner() {

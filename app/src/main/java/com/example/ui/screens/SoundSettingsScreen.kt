@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,6 +62,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,13 +80,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.example.R
 import com.example.domain.AutomationTriggerType
 import com.example.domain.EqBand
@@ -124,9 +131,9 @@ fun SoundSettingsScreen(
     val activeAutomationRule by viewModel.activeAutomationRule.collectAsState()
     val eclipseColors = LocalEclipseColors.current
 
-    var selectedSoundTab by remember { mutableIntStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryFilter by remember { mutableStateOf(SoundPresetFilter.ALL) }
+    var selectedSoundTab by rememberSaveable { mutableIntStateOf(0) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf(SoundPresetFilter.ALL) }
     val normalizedQuery = searchQuery.trim()
     val filteredProfiles = remember(allProfiles, normalizedQuery, selectedCategoryFilter) {
         allProfiles.filter { preset ->
@@ -145,13 +152,13 @@ fun SoundSettingsScreen(
     val artistPresets = filteredProfiles.filter { it.category == EqPresetCategory.ARTISTS }
     val customPresets = filteredProfiles.filter { it.category == EqPresetCategory.CUSTOM }
 
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var newPresetName by remember { mutableStateOf("") }
-    var saveDialogError by remember { mutableStateOf<String?>(null) }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var newPresetName by rememberSaveable { mutableStateOf("") }
+    var saveDialogError by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var renameText by remember { mutableStateOf("") }
-    var renameDialogError by remember { mutableStateOf<String?>(null) }
+    var showRenameDialog by rememberSaveable { mutableStateOf(false) }
+    var renameText by rememberSaveable { mutableStateOf("") }
+    var renameDialogError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val haptic = LocalHapticFeedback.current
 
@@ -545,112 +552,238 @@ private fun MixerEditorPane(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(265.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .height(265.dp)
             ) {
-                activeProfile.bands.forEach { band ->
-                    CustomVerticalEqSlider(
-                        band = band,
-                        onGainChanged = { newGain -> onBandChanged(band.centerHz, newGain) }
-                    )
+                val bandCount = activeProfile.bands.size.coerceAtLeast(1)
+                val bandWidth = maxOf(48.dp, maxWidth / bandCount)
+                val needsScroll = maxWidth < (48.dp * bandCount)
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (needsScroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                    horizontalArrangement = if (needsScroll) Arrangement.spacedBy(2.dp) else Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    activeProfile.bands.forEach { band ->
+                        CustomVerticalEqSlider(
+                            band = band,
+                            onGainChanged = { newGain -> onBandChanged(band.centerHz, newGain) },
+                            modifier = Modifier.width(bandWidth)
+                        )
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-                verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-            ) {
-                OutlinedButton(
-                    onClick = onResetFlat,
-                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                    border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text("Flat (0 dB)", style = MaterialTheme.typography.labelMedium)
-                }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth >= 290.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                    ) {
+                        OutlinedButton(
+                            onClick = onResetFlat,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = "Flat (0 dB)",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                Button(
-                    onClick = onOpenSave,
-                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .heightIn(min = 48.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.BookmarkBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Preset", style = MaterialTheme.typography.labelMedium)
+                        Button(
+                            onClick = onOpenSave,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Save Preset",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                    ) {
+                        OutlinedButton(
+                            onClick = onResetFlat,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Flat (0 dB)", style = MaterialTheme.typography.labelMedium)
+                        }
+
+                        Button(
+                            onClick = onOpenSave,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save Preset", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(EclipseSpacing.ChipGap))
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
-                verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-            ) {
-                OutlinedButton(
-                    onClick = onDuplicate,
-                    shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                    border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("eq_duplicate_button")
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.eq_duplicate), style = MaterialTheme.typography.labelMedium)
-                }
-
-                if (activeProfile.isUserEditable) {
-                    OutlinedButton(
-                        onClick = onOpenRename,
-                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("eq_rename_button")
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val canFitRow = maxWidth >= 320.dp
+                if (canFitRow) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(stringResource(R.string.eq_rename), style = MaterialTheme.typography.labelMedium)
+                        OutlinedButton(
+                            onClick = onDuplicate,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("eq_duplicate_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.eq_duplicate),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (activeProfile.isUserEditable) {
+                            OutlinedButton(
+                                onClick = onOpenRename,
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("eq_rename_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.eq_rename),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onDeleteActive,
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("eq_delete_active_button")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Delete",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-
-                    OutlinedButton(
-                        onClick = onDeleteActive,
-                        shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
-                        border = BorderStroke(borderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .heightIn(min = 48.dp)
-                            .testTag("eq_delete_active_button")
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),
+                        verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Delete", style = MaterialTheme.typography.labelMedium)
+                        OutlinedButton(
+                            onClick = onDuplicate,
+                            shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                            border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("eq_duplicate_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(stringResource(R.string.eq_duplicate), style = MaterialTheme.typography.labelMedium)
+                        }
+
+                        if (activeProfile.isUserEditable) {
+                            OutlinedButton(
+                                onClick = onOpenRename,
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("eq_rename_button")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.eq_rename), style = MaterialTheme.typography.labelMedium)
+                            }
+
+                            OutlinedButton(
+                                onClick = onDeleteActive,
+                                shape = RoundedCornerShape(EclipseSpacing.ControlRadius),
+                                border = BorderStroke(borderWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("eq_delete_active_button")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Delete", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
             }
@@ -716,7 +849,7 @@ private fun PresetsCatalogPane(
                     selected = selectedCategory == cat,
                     onClick = { onSelectCategory(cat) },
                     showCheckWhenSelected = true,
-                    testTag = "sound_preset_filter_${cat.name.lowercase()}"
+                    testTag = "sound_preset_filter_${cat.name.lowercase(Locale.US)}"
                 )
             }
         }
@@ -781,12 +914,33 @@ private fun CustomVerticalEqSlider(
 ) {
     val haptic = LocalHapticFeedback.current
     var componentHeightPx by remember { mutableFloatStateOf(160f) }
+    val onGainUpdated by rememberUpdatedState(onGainChanged)
+    val currentGain by rememberUpdatedState(band.gainDb)
+    var dragGain by remember(band.centerHz) { mutableFloatStateOf(band.gainDb) }
+
+    val formattedGainDesc = String.format(Locale.US, "%.1f dB", band.gainDb)
 
     Column(
         modifier = modifier
-            .width(30.dp)
             .semantics {
-                contentDescription = "${band.displayFrequency} Hz band at ${String.format("%.1f", band.gainDb)} decibels"
+                contentDescription = "${band.displayFrequency} Hz band"
+                stateDescription = formattedGainDesc
+                customActions = listOf(
+                    CustomAccessibilityAction("Increase gain by 0.5 dB") {
+                        val next = (band.gainDb + 0.5f).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
+                        onGainUpdated(next)
+                        true
+                    },
+                    CustomAccessibilityAction("Decrease gain by 0.5 dB") {
+                        val next = (band.gainDb - 0.5f).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
+                        onGainUpdated(next)
+                        true
+                    },
+                    CustomAccessibilityAction("Reset to 0 dB") {
+                        onGainUpdated(0.0f)
+                        true
+                    }
+                )
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -798,7 +952,7 @@ private fun CustomVerticalEqSlider(
                 .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val next = (band.gainDb + 0.5f).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
-                    onGainChanged(next)
+                    onGainUpdated(next)
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -818,8 +972,8 @@ private fun CustomVerticalEqSlider(
             }
         }
 
-        val gainText = if (band.gainDb > 0) "+${String.format("%.1f", band.gainDb)}"
-        else if (band.gainDb < 0) String.format("%.1f", band.gainDb)
+        val gainText = if (band.gainDb > 0) "+${String.format(Locale.US, "%.1f", band.gainDb)}"
+        else if (band.gainDb < 0) String.format(Locale.US, "%.1f", band.gainDb)
         else "0.0"
 
         Text(
@@ -835,35 +989,43 @@ private fun CustomVerticalEqSlider(
 
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .fillMaxWidth()
                 .height(126.dp)
                 .onSizeChanged { componentHeightPx = it.height.toFloat() }
-                .pointerInput(band.centerHz, band.gainDb) {
-                    detectVerticalDragGestures { change, dragAmount ->
-                        change.consume()
-                        val height = if (componentHeightPx > 0) componentHeightPx else 126f
-                        val dbPerPx = 24.0f / height
-                        val deltaDb = -dragAmount * dbPerPx
-                        val newGain = (band.gainDb + deltaDb).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
-                        val rounded = Math.round(newGain * 2) / 2.0f
-                        if ((band.gainDb > 0f && rounded <= 0f) || (band.gainDb < 0f && rounded >= 0f) || (rounded == 0f && band.gainDb != 0f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                .pointerInput(band.centerHz) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            dragGain = currentGain
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val height = if (componentHeightPx > 0) componentHeightPx else 126f
+                            val dbPerPx = 24.0f / height
+                            val deltaDb = -dragAmount * dbPerPx
+                            val prevRounded = Math.round(dragGain * 2) / 2.0f
+                            dragGain = (dragGain + deltaDb).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
+                            val rounded = Math.round(dragGain * 2) / 2.0f
+                            if (rounded != prevRounded) {
+                                if ((prevRounded > 0f && rounded <= 0f) || (prevRounded < 0f && rounded >= 0f) || (rounded == 0f && prevRounded != 0f)) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onGainUpdated(rounded)
+                            }
                         }
-                        onGainChanged(rounded)
-                    }
+                    )
                 }
                 .pointerInput(band.centerHz) {
                     detectTapGestures(
                         onDoubleTap = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onGainChanged(0.0f)
+                            onGainUpdated(0.0f)
                         },
                         onTap = { offset ->
                             val height = if (componentHeightPx > 0) componentHeightPx else 126f
                             val fraction = (offset.y / height).coerceIn(0f, 1f)
                             val clickedGain = 12.0f - (fraction * 24.0f)
                             val rounded = Math.round(clickedGain * 2) / 2.0f
-                            onGainChanged(rounded)
+                            onGainUpdated(rounded)
                         }
                     )
                 },
@@ -913,7 +1075,7 @@ private fun CustomVerticalEqSlider(
                 .clickable(role = Role.Button) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     val next = (band.gainDb - 0.5f).coerceIn(EqProfile.MIN_GAIN_DB, EqProfile.MAX_GAIN_DB)
-                    onGainChanged(next)
+                    onGainUpdated(next)
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -967,7 +1129,7 @@ private fun EqCurveGraph(
 
         if (bands.isEmpty()) return@Canvas
 
-        val stepX = width / (bands.size - 1)
+        val stepX = if (bands.size > 1) width / (bands.size - 1) else width
         val points = bands.mapIndexed { index, band ->
             val normY = (12f - band.gainDb) / 24f
             val y = (normY * (height - 16f)) + 8f
@@ -1028,24 +1190,27 @@ private fun PresetGrid(
     borderWidth: Dp,
     onSelect: (EqProfile) -> Unit
 ) {
-    val chunked = presets.chunked(3)
-    Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)) {
-        for (row in chunked) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
-            ) {
-                for (preset in row) {
-                    PresetTile(
-                        profile = preset,
-                        isSelected = preset.id == selectedId,
-                        borderWidth = borderWidth,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSelect(preset) }
-                    )
-                }
-                repeat(3 - row.size) {
-                    Spacer(modifier = Modifier.weight(1f))
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 320.dp) 3 else 2
+        val chunked = presets.chunked(columns)
+        Column(verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)) {
+            for (row in chunked) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
+                ) {
+                    for (preset in row) {
+                        PresetTile(
+                            profile = preset,
+                            isSelected = preset.id == selectedId,
+                            borderWidth = borderWidth,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelect(preset) }
+                        )
+                    }
+                    repeat(columns - row.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -1147,7 +1312,7 @@ private fun AutomationRulesPane(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 EclipseSectionLabel(
-                    text = stringResource(R.string.automation_title).uppercase(),
+                    text = stringResource(R.string.automation_title).uppercase(Locale.US),
                     modifier = Modifier.weight(1f)
                 )
                 EclipseStatusPill(
@@ -1212,7 +1377,7 @@ private fun AutomationRulesPane(
                     verticalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap)
                 ) {
                     val triggerLabel = when (rule.triggerType) {
-                        AutomationTriggerType.SCHEDULE -> "%02d:00–%02d:00".format(rule.startHour, rule.endHour)
+                        AutomationTriggerType.SCHEDULE -> String.format(Locale.US, "%02d:00–%02d:00", rule.startHour, rule.endHour)
                         AutomationTriggerType.VOICE_CALL -> "During Calls"
                         AutomationTriggerType.MEDIA_PLAYBACK -> "Media Active"
                     }

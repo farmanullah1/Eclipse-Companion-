@@ -63,11 +63,20 @@ class EqStudioCoordinator(
         _eqImportError.value = null
     }
 
+    fun clearBypassState() {
+        _isAbBypassActive.value = false
+        preBypassProfile = null
+    }
+
     fun setActiveProfileDirect(profile: EqProfile) {
+        clearBypassState()
         _activeEqProfile.value = profile
     }
 
     fun updateActiveEqBand(centerHz: Int, gainDb: Float) {
+        if (_isAbBypassActive.value) {
+            clearBypassState()
+        }
         val updated = _activeEqProfile.value.updateBand(centerHz, gainDb)
         _activeEqProfile.value = updated
         scope.launch {
@@ -81,6 +90,7 @@ class EqStudioCoordinator(
     }
 
     fun selectEqProfile(profile: EqProfile, announce: Boolean = true) {
+        clearBypassState()
         _activeEqProfile.value = profile
         scope.launch {
             settingsRepository.setActiveEqProfileId(profile.id)
@@ -94,6 +104,7 @@ class EqStudioCoordinator(
     }
 
     fun resetActiveEqProfile() {
+        clearBypassState()
         val flat = _activeEqProfile.value.copy(bands = EqProfile.FREQUENCIES.map { EqBand(it, 0.0f) })
         _activeEqProfile.value = flat
         scope.launch {
@@ -119,6 +130,7 @@ class EqStudioCoordinator(
             isUserEditable = true
         )
         scope.launch {
+            clearBypassState()
             settingsRepository.saveEqProfile(newProfile)
             settingsRepository.setActiveEqProfileId(newProfile.id)
             _activeEqProfile.value = newProfile
@@ -133,6 +145,7 @@ class EqStudioCoordinator(
         scope.launch {
             settingsRepository.deleteEqProfile(profileId)
             if (_activeEqProfile.value.id == profileId) {
+                clearBypassState()
                 val fallback = EqProfile.DEFAULT_PROFILE
                 _activeEqProfile.value = fallback
                 settingsRepository.setActiveEqProfileId(fallback.id)
@@ -152,6 +165,7 @@ class EqStudioCoordinator(
             isUserEditable = true
         )
         scope.launch {
+            clearBypassState()
             settingsRepository.saveEqProfile(duplicated)
             settingsRepository.setActiveEqProfileId(duplicated.id)
             _activeEqProfile.value = duplicated
@@ -212,6 +226,7 @@ class EqStudioCoordinator(
             isUserEditable = true
         )
         scope.launch {
+            clearBypassState()
             settingsRepository.saveEqProfile(customProfile)
             settingsRepository.setActiveEqProfileId(customProfile.id)
             _activeEqProfile.value = customProfile
@@ -246,6 +261,7 @@ class EqStudioCoordinator(
             }
             val payload = decoded.getOrThrow()
             _eqImportError.value = null
+            clearBypassState()
             settingsRepository.applyFullBackup(payload)
             val summary = payload.sectionSummary().joinToString(", ").ifEmpty { "Settings" }
             onNotify("Restored backup: $summary", false)
