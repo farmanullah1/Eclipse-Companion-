@@ -31,6 +31,7 @@ import com.example.ui.components.EclipseFilterChip
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioBanner
 import com.example.viewmodel.MainViewModel
 
 private enum class TipCategory(val label: String) {
@@ -102,6 +103,15 @@ fun TipsScreen(
                 )
             }
         }
+
+        EclipseStudioBanner(
+            drawableRes = R.drawable.img_tips_banner_1797419457252,
+            contentDescription = stringResource(R.string.cd_tips_banner),
+            height = 136.dp,
+            badgeText = "CARE & ACOUSTICS",
+            captionText = "Fit, Battery Longevity & Safe Listening",
+            modifier = Modifier.testTag("tips_editorial_banner")
+        )
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val isWide = maxWidth >= 600.dp

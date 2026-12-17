@@ -32,6 +32,9 @@
     <string name="cd_right_earbud">Right earbud</string>
     <string name="cd_charging_case">Charging case</string>
     <string name="cd_refresh">Refresh status</string>
+    <string name="cd_products_showcase">Ronin Eclipse earbuds and anodized charging case studio showcase</string>
+    <string name="cd_hearing_assist_banner">Acoustic harmonic vocal filter waveform illustration</string>
+    <string name="cd_tips_banner">Ronin Eclipse earbuds resting on slate beside microfiber care cloth</string>
     <string name="widget_description">Eclipse earbud battery status and quick listening mode controls</string>
     <string name="tile_name">Ronin ANC</string>
 

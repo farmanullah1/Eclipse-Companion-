@@ -73,6 +73,7 @@ import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSegmentedTabs
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioBanner
 import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
@@ -153,6 +154,15 @@ fun HearingAssistScreen(
         onErrorDismiss = { viewModel.clearError(ErrorScope.HEARING_ASSIST) },
         modifier = modifier.testTag("hearing_assist_screen")
     ) {
+        EclipseStudioBanner(
+            drawableRes = R.drawable.img_hearing_assist_hero_1797419455027,
+            contentDescription = stringResource(R.string.cd_hearing_assist_banner),
+            height = 116.dp,
+            badgeText = "LIVE VOICE FILTER",
+            captionText = "Focused Speech Clarity • Zero Cloud Recording",
+            modifier = Modifier.testTag("hearing_assist_hero_banner")
+        )
+
         Text(
             text = stringResource(R.string.assist_intro),
             style = MaterialTheme.typography.bodySmall,

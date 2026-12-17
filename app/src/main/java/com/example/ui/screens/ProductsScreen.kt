@@ -28,6 +28,7 @@ import com.example.R
 import com.example.ui.components.EclipseMinimalCard
 import com.example.ui.components.EclipseScreenScaffold
 import com.example.ui.components.EclipseSpacing
+import com.example.ui.components.EclipseStudioBanner
 import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.MainViewModel
 
@@ -59,6 +60,15 @@ fun ProductsScreen(
         onBack = null,
         modifier = modifier.testTag("products_screen")
     ) {
+        EclipseStudioBanner(
+            drawableRes = R.drawable.img_products_showcase_1797419455199,
+            contentDescription = stringResource(R.string.cd_products_showcase),
+            height = 168.dp,
+            badgeText = "MODEL R-7065",
+            captionText = "10 mm Titanium Drivers • Hybrid -30 dB ANC",
+            modifier = Modifier.testTag("products_showcase_banner")
+        )
+
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(EclipseSpacing.ChipGap),

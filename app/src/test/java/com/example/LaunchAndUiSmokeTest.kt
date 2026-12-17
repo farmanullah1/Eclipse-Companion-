@@ -44,6 +44,12 @@ class LaunchAndUiSmokeTest {
                 viewModel.navigateTo(screen)
             }
             composeRule.waitForIdle()
+            when (screen) {
+                AppScreen.HEARING_ASSIST -> composeRule.onNodeWithTag("hearing_assist_hero_banner").assertExists()
+                AppScreen.TIPS -> composeRule.onNodeWithTag("tips_editorial_banner").assertExists()
+                AppScreen.PRODUCTS -> composeRule.onNodeWithTag("products_showcase_banner").assertExists()
+                else -> Unit
+            }
         }
 
         // Verify returning HOME from every top-level tab works cleanly without stack corruption

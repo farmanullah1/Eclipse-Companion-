@@ -107,3 +107,88 @@ fun EclipseArtwork(
         }
     }
 }
+
+@Composable
+fun EclipseStudioBanner(
+    drawableRes: Int,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    height: Dp = 152.dp,
+    badgeText: String? = null,
+    captionText: String? = null
+) {
+    val eclipseColors = LocalEclipseColors.current
+    val shape = RoundedCornerShape(EclipseSpacing.CardRadius)
+    val scrimColor = MaterialTheme.colorScheme.scrim
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .background(scrimColor)
+            .border(
+                width = eclipseColors.cardBorderWidth,
+                color = MaterialTheme.colorScheme.outline,
+                shape = shape
+            )
+    ) {
+        Image(
+            painter = painterResource(id = drawableRes),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            scrimColor.copy(alpha = 0.25f),
+                            scrimColor.copy(alpha = 0.78f)
+                        )
+                    )
+                )
+        )
+        if (!badgeText.isNullOrBlank() || !captionText.isNullOrBlank()) {
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                if (!badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(scrimColor.copy(alpha = 0.65f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.28f),
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+                if (!captionText.isNullOrBlank()) {
+                    if (!badgeText.isNullOrBlank()) {
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    androidx.compose.material3.Text(
+                        text = captionText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}

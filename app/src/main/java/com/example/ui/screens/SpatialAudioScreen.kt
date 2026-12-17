@@ -8,7 +8,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,10 +45,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -61,6 +67,7 @@ import com.example.ui.components.EclipseSectionLabel
 import com.example.ui.components.EclipseSpacing
 import com.example.ui.components.EclipseTopBar
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipseColors
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.MainViewModel
 
@@ -202,9 +209,9 @@ private fun SpatialVisualizerSection(
     roomSize: Int,
     stageWidth: Int
 ) {
-    val activeColor = if (spatialEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-    val ringColor = if (spatialEnabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
-    val centerNodeColor = MaterialTheme.colorScheme.surfaceVariant
+    val activeColor = if (spatialEnabled) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.82f)
+    val ringColor = if (spatialEnabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.34f)
+    val centerNodeColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.68f)
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val wavePhase = if (spatialEnabled && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
         val infiniteTransition = rememberInfiniteTransition(label = "spatial_waves")
@@ -227,9 +234,36 @@ private fun SpatialVisualizerSection(
             modifier = Modifier
                 .size(204.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface),
+                .background(MaterialTheme.colorScheme.scrim)
+                .border(
+                    width = LocalEclipseColors.current.cardBorderWidth,
+                    color = if (spatialEnabled) activeColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
+                    shape = CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_spatial_soundstage_1797419456133),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val roomScale = 1.0f + ((roomSize - 50) / 300f).coerceIn(-0.08f, 0.16f)
+                        scaleX = roomScale
+                        scaleY = roomScale
+                        alpha = if (spatialEnabled) 0.90f else 0.40f
+                    }
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        MaterialTheme.colorScheme.scrim.copy(
+                            alpha = if (spatialEnabled) 0.28f else 0.56f
+                        )
+                    )
+            )
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val baseRadius = size.width / 2.45f
